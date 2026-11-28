@@ -12,7 +12,11 @@ import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.DigitalChannel;
 import com.qualcomm.robotcore.hardware.IMU;
+import com.qualcomm.robotcore.hardware.Servo;
 import com.qualcomm.robotcore.util.ElapsedTime;
+
+import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
+import org.firstinspires.ftc.robotcore.external.navigation.AngularVelocity;
 
 @Configurable
 public class Turret {
@@ -40,6 +44,7 @@ public class Turret {
     public static double KI = 0.001;
     public static double KD = 0.003;
     public static double KP_ENCODER = 0.02; // Position Seeking PID gain
+    public static double K_GYRO_FF = 0.0025; // Chassis rotation counter-feedforward
     public static double DEADBAND_DEG = 1.0;
     public static double MAX_TURRET_POWER = 0.8;
     public static double SWEEP_POWER = 0.25;
@@ -48,7 +53,7 @@ public class Turret {
     // Distance Calculation parameters (inches & degrees)
     public static double CAMERA_HEIGHT_INCHES = 13.7795;
     public static double TARGET_HEIGHT_INCHES = 59.55;
-    public static double CAMERA_MOUNT_ANGLE_DEG = 72.088;
+    public static double CAMERA_MOUNT_ANGLE_DEG = 55.08;
 
     private final OpMode opMode;
     private final CRServoImplEx turretServo;
@@ -57,10 +62,13 @@ public class Turret {
     private final IMU imu;
     private final DigitalChannel megSwitch;
 
+    // goBILDA PWM RGB Indicator Light ("color")
+    private Servo goBildaRgbServo = null;
+
     private final ElapsedTime timer;
     private final ElapsedTime buttonTimer;
 
-    private boolean autoAlignEnabled = false;
+    private boolean autoAlignEnabled = true;
     private boolean targetVisible = false;
     private boolean isAligned = false;
     private boolean isHomed = false;
@@ -77,6 +85,8 @@ public class Turret {
 
     private int homingDirection = 1; // 1 for right, -1 for left
     private int homingStartPos = 0;
+    private int lastHomingPos = 0;
+    private double lastHomingTime = 0.0;
 
     public Turret(OpMode opMode) {
         this.opMode = opMode;
@@ -101,6 +111,7 @@ public class Turret {
 
         this.megSwitch = this.opMode.hardwareMap.get(DigitalChannel.class, "magnetic");
         this.megSwitch.setMode(DigitalChannel.Mode.INPUT);
+        this.goBildaRgbServo = this.opMode.hardwareMap.get(Servo.class, "rgb-light");
 
         isHomed = false;
         homingStartPos = revEncoder.getCurrentPosition();
@@ -112,7 +123,8 @@ public class Turret {
 
     /**
      * Homing via Magnetic Switch during init_loop():
-     * Slowly sweeps right up to half turn (180 deg / 22118 ticks). If not triggered, sweeps left up to 360 deg (44236 ticks).
+     * Slowly sweeps right until magnetic switch is pressed (or until physical end stop is reached).
+     * If a physical end stop / stall is detected, it reverses direction and sweeps left.
      * Resets revEncoder to 0 when magnetic switch is triggered at straight forward (0 deg).
      */
     public void initLoop() {
@@ -132,21 +144,30 @@ public class Turret {
             return;
         }
 
-        int currentPos = revEncoder.getCurrentPosition();
-        int travelFromStart = currentPos - homingStartPos;
+        double now = timer.seconds();
+        if (now - lastHomingTime > 0.15) {
+            int currentPos = revEncoder.getCurrentPosition();
+            int deltaPos = Math.abs(currentPos - lastHomingPos);
 
-        // Step 1: Search right up to half turn (+22118 ticks = +180 deg)
-        if (homingDirection == 1 && travelFromStart >= HALF_TURN_TICKS) {
-            // Reached half turn right without finding switch -> reverse and search left up to full 360 deg (-44236 ticks)
-            homingDirection = -1;
-        } else if (homingDirection == -1 && travelFromStart <= -FULL_TURN_TICKS) {
-            // Reached 360 deg search limit -> reverse back to right
-            homingDirection = 1;
+            // Stall detection: If encoder moved less than 5 ticks over 0.15s, hit physical end stop -> REVERSE!
+            if (lastHomingTime > 0.0 && deltaPos < 5) {
+                homingDirection = -homingDirection; // Reverse direction immediately on hard stop stall
+            } else {
+                int travelFromStart = currentPos - homingStartPos;
+                if (homingDirection == 1 && travelFromStart >= HALF_TURN_TICKS) {
+                    homingDirection = -1;
+                } else if (homingDirection == -1 && travelFromStart <= -FULL_TURN_TICKS) {
+                    homingDirection = 1;
+                }
+            }
+
+            lastHomingPos = currentPos;
+            lastHomingTime = now;
         }
 
         this.turretServo.setPower(homingDirection * HOMING_POWER);
-        this.opMode.telemetry.addData("Turret Homing", "SEARCHING MAG SWITCH (%s)... Travel: %d / %d ticks",
-                (homingDirection > 0 ? "RIGHT" : "LEFT"), travelFromStart, (homingDirection > 0 ? HALF_TURN_TICKS : -FULL_TURN_TICKS));
+        this.opMode.telemetry.addData("Turret Homing", "SEARCHING MAG SWITCH (%s)... Pos: %d ticks",
+                (homingDirection > 0 ? "RIGHT" : "LEFT"), revEncoder.getCurrentPosition());
     }
 
     public void loop() {
@@ -167,6 +188,11 @@ public class Turret {
         }
 
         Pose robotPose = (follower != null) ? follower.pose() : new Pose(72, 72, 0);
+
+        // Read chassis angular velocity (yaw rate) for gyro counter-rotation feedforward
+        AngularVelocity angularVelocity = imu.getRobotAngularVelocity(AngleUnit.DEGREES);
+        double yawRateDegPerSec = angularVelocity.zRotationRate;
+        double gyroCounterFeedforward = -K_GYRO_FF * yawRateDegPerSec;
 
         // Check Limelight results
         LLResult result = limelight.getLatestResult();
@@ -208,7 +234,7 @@ public class Turret {
 
         double manualRight = this.opMode.gamepad2.right_trigger; // Positive power = Turn Right
         double manualLeft = this.opMode.gamepad2.left_trigger;   // Negative power = Turn Left
-        double turretPower = 0.0;
+        double turretPower;
 
         // Manual override takes precedence over auto tracking & auto search
         if (manualRight > 0.05) {
@@ -234,6 +260,8 @@ public class Turret {
                     integral += error * dt;
                     double derivative = (error - lastError) / dt;
                     turretPower = KP * error + KI * integral + KD * derivative;
+                    // Add gyro counter-rotation feedforward so fast robot turns don't break tracking
+                    turretPower += gyroCounterFeedforward;
                     turretPower = Math.max(-MAX_TURRET_POWER, Math.min(MAX_TURRET_POWER, turretPower));
                 }
 
@@ -250,8 +278,8 @@ public class Turret {
                 double fieldAngleDeg = Math.toDegrees(Math.atan2(dy, dx));
                 double robotHeadingDeg = Math.toDegrees(robotPose.heading());
 
-                // Desired relative angle with respect to robot forward direction (-180 to +180 deg)
-                double desiredTurretRelativeAngle = normalizeAngleDeg(fieldAngleDeg - robotHeadingDeg);
+                // Desired relative angle with respect to robot chassis (Positive = Turn Right, Negative = Turn Left)
+                double desiredTurretRelativeAngle = normalizeAngleDeg(robotHeadingDeg - fieldAngleDeg);
 
                 // Convert desired relative angle to target encoder ticks (-22118 to +22118)
                 // Center (Straight ahead) = 0 ticks
@@ -266,7 +294,7 @@ public class Turret {
                 if (Math.abs(encoderErrorDeg) <= DEADBAND_DEG) {
                     turretPower = 0.0;
                 } else {
-                    turretPower = KP_ENCODER * encoderErrorDeg;
+                    turretPower = KP_ENCODER * encoderErrorDeg + gyroCounterFeedforward;
                     turretPower = Math.max(-SWEEP_POWER, Math.min(SWEEP_POWER, turretPower));
                 }
                 isAligned = false;
@@ -282,14 +310,28 @@ public class Turret {
         // Apply power with soft limit protection (-22118 to +22118 ticks)
         setTurretPowerWithSoftLimits(turretPower);
 
+        // Update goBILDA PWM RGB Indicator Light ("color") based on alignment error
+        updateIndicatorLight(isAligned, txCenter, targetVisible);
+
         // Detailed Turret Tuning & Status Telemetry
+        double robotHeadingDeg = Math.toDegrees(robotPose.heading());
+        double currentFieldAngle = getTurretFieldAngleDeg(robotPose.heading());
+        double[] targetHive = getTargetHiveCenter(robotPose, OpModeStorage.alliance);
+
+        this.opMode.telemetry.addLine("--- ROBOT POSE & TARGETING ---");
+        this.opMode.telemetry.addData("Alliance", OpModeStorage.alliance);
+        this.opMode.telemetry.addData("Robot Position (X, Y)", "X=%.2f in, Y=%.2f in", robotPose.x(), robotPose.y());
+        this.opMode.telemetry.addData("Robot Heading", "%.1f deg", robotHeadingDeg);
+        this.opMode.telemetry.addData("Target Hive Center (X, Y)", "X=%.1f in, Y=%.1f in", targetHive[0], targetHive[1]);
+
         this.opMode.telemetry.addLine("--- TURRET TUNING & STATUS ---");
         this.opMode.telemetry.addData("Magnetic Switch Pressed", isMagSwitchPressed());
         this.opMode.telemetry.addData("Turret Homed", isHomed);
         this.opMode.telemetry.addData("Turret Mode", autoAlignEnabled ? "AUTO (G1 Y Toggle)" : "MANUAL (G2 Triggers)");
+        this.opMode.telemetry.addData("Turret Relative Angle", "%.2f deg", getTurretRelativeAngleDeg());
+        this.opMode.telemetry.addData("Turret Total Field Angle", "%.2f deg", currentFieldAngle);
         this.opMode.telemetry.addData("Turret Servo Power", "%.3f", turretPower);
         this.opMode.telemetry.addData("REV Encoder Ticks", "%d / [-22118, +22118]", revEncoder.getCurrentPosition());
-        this.opMode.telemetry.addData("Turret Relative Angle", "%.2f deg", getTurretRelativeAngleDeg());
 
         this.opMode.telemetry.addLine("--- LIMELIGHT TARGETING & PID ---");
         this.opMode.telemetry.addData("Target Visible", targetVisible);
@@ -300,6 +342,38 @@ public class Turret {
         this.opMode.telemetry.addData("Limelight ty", "%.2f deg", ty);
         this.opMode.telemetry.addData("Target Distance", "%.2f in", distanceInches);
         this.opMode.telemetry.addData("PID Gains (P/I/D)", "P=%.4f, I=%.4f, D=%.4f", KP, KI, KD);
+    }
+
+    /**
+     * Updates goBILDA PWM RGB Indicator Light ("color") based on alignment error.
+     * Position 0.50 = Solid Pure Green (Aligned / Near Zero Error).
+     * Position 0.40 = Light Green / Lime (Close Error 1-5 deg).
+     * Position 0.30 = Yellow (Moderate Error 5-10 deg).
+     * Position 0.10 = Red (Off Target / Target Lost).
+     */
+    private void updateIndicatorLight(boolean aligned, double errorDeg, boolean visible) {
+        if (goBildaRgbServo == null) return;
+
+        double absError = Math.abs(errorDeg);
+
+        if (!visible) {
+            // Target lost: Red light (1100 us)
+            goBildaRgbServo.setPosition(0.10);
+        } else if (aligned || absError <= DEADBAND_DEG) {
+            // Perfectly Aligned: Pure Solid Green (1500 us)
+            goBildaRgbServo.setPosition(0.50);
+        } else if (absError <= 5.0) {
+            // Close to alignment (1 to 5 deg error): Light Green / Lime (1400 to 1500 us)
+            double pos = 0.50 - (absError / 5.0) * 0.10;
+            goBildaRgbServo.setPosition(pos);
+        } else if (absError <= 10.0) {
+            // Moderate error (5 to 10 deg error): Yellow (1300 to 1400 us)
+            double pos = 0.40 - ((absError - 5.0) / 5.0) * 0.10;
+            goBildaRgbServo.setPosition(pos);
+        } else {
+            // Off target (> 10 deg error): Red (1100 us)
+            goBildaRgbServo.setPosition(0.10);
+        }
     }
 
     /**

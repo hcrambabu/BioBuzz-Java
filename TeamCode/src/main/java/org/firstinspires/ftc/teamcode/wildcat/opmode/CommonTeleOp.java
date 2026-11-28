@@ -3,6 +3,7 @@ package org.firstinspires.ftc.teamcode.wildcat.opmode;
 import com.pedropathing.follower.Follower;
 import com.pedropathing.math.Pose;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
+import com.qualcomm.robotcore.util.ElapsedTime;
 
 import org.firstinspires.ftc.teamcode.pedro.Constants;
 import org.firstinspires.ftc.teamcode.wildcat.robot.FlowerKicker;
@@ -19,9 +20,12 @@ public class CommonTeleOp extends OpMode {
     protected Turret turret;
     protected FlowerKicker flowerKicker;
 
+    private ElapsedTime allianceTimer;
+
     @Override
     public void init() {
         follower = Constants.create(hardwareMap);
+        this.allianceTimer = new ElapsedTime();
         this.intake = new InTake(this);
         this.shooter = new Shooter(this);
         this.turret = new Turret(this);
@@ -30,8 +34,11 @@ public class CommonTeleOp extends OpMode {
 
     @Override
     public void init_loop() {
+        // Toggle Alliance during INIT phase with Gamepad1 B button or D-pad Left/Right
+        checkAllianceToggle();
+
         // Continuously runs homing routine while robot is waiting in INIT phase
-        this.turret.initLoop();
+         this.turret.initLoop();
     }
 
     @Override
@@ -43,6 +50,10 @@ public class CommonTeleOp extends OpMode {
     @Override
     public void loop() {
         follower.update();
+
+        // Toggle Alliance during TeleOp play with Gamepad1 B button or D-pad Left/Right
+        checkAllianceToggle();
+
         this.intake.loop();
 
         // Pass follower to Turret for smart pose-based alignment & localization correction
@@ -54,9 +65,21 @@ public class CommonTeleOp extends OpMode {
         this.flowerKicker.loop();
 
         Pose robotPose = follower.pose(); // returns a Pose object
-        telemetry.addData("Alliance", OpModeStorage.alliance);
+        telemetry.addData("Alliance (G1 B Toggle)", OpModeStorage.alliance);
         telemetry.addData("Robot X", robotPose.x());
         telemetry.addData("Robot Y", robotPose.y());
         telemetry.addData("Robot Heading", Math.toDegrees(robotPose.heading()));
+    }
+
+    /**
+     * Toggles alliance between RED and BLUE using Gamepad1 B button or D-pad Left/Right
+     */
+    private void checkAllianceToggle() {
+        if (allianceTimer.seconds() > 0.3 && (gamepad1.b || gamepad1.dpad_left || gamepad1.dpad_right)) {
+            allianceTimer.reset();
+            OpModeStorage.alliance = (OpModeStorage.alliance == OpModeStorage.Alliance.RED)
+                    ? OpModeStorage.Alliance.BLUE
+                    : OpModeStorage.Alliance.RED;
+        }
     }
 }

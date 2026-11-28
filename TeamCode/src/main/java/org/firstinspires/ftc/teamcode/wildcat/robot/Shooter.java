@@ -85,13 +85,9 @@ public class Shooter {
         this.shooterServo = this.opMode.hardwareMap.get(ServoImplEx.class, "shooter-servo");
         this.shooterServo.setPosition(0);
 
-        try {
-            this.colorSensor = this.opMode.hardwareMap.get(NormalizedColorSensor.class, "color");
-            this.colorSensor.setGain(15.0f);
-        } catch (Exception e) {
-            this.colorSensor = null;
-        }
-    }
+        this.colorSensor = this.opMode.hardwareMap.get(NormalizedColorSensor.class, "color");
+        this.colorSensor.setGain(15.0f);
+}
 
     public void setTargetDistance(double distanceInches, boolean hasTarget) {
         this.currentDistanceInches = distanceInches;
@@ -118,9 +114,9 @@ public class Shooter {
 
         // Indexer Servo position control (Gamepad2 A = Feed/Fire, B = Reset)
         if (this.opMode.gamepad2.a) {
-            this.shooterServo.setPosition(1.0);
-        } else if (this.opMode.gamepad2.b) {
             this.shooterServo.setPosition(0.0);
+        } else {
+            this.shooterServo.setPosition(0.3);
         }
 
         // Detect ball type using Color Sensor

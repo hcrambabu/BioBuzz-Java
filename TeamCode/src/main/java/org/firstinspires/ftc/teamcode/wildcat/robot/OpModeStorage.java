@@ -8,7 +8,7 @@ public class OpModeStorage {
         BLUE,
     }
 
-    // default pose to avoid null errors
-    public static Pose autonomousEndPose = new Pose(0, 0, 0);
+    // Default pose using radians for 90 degrees (Math.toRadians(90) = PI/2)
+    public static Pose autonomousEndPose = new Pose(0, 0, Math.toRadians(90));
     public static Alliance alliance = Alliance.RED;
 }
