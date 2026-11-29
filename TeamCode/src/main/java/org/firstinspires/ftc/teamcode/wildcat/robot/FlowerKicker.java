@@ -26,9 +26,10 @@ public class FlowerKicker {
     public void loop() {
         if(elapsedTime.seconds() > 0.3) {
             elapsedTime.reset();
-            if(this.opMode.gamepad2.right_bumper) {
+            // Gamepad1 bumpers (Gamepad2 bumpers are used for shooter speed)
+            if(this.opMode.gamepad1.right_bumper) {
                 position = MIN_POS;
-            } else if (this.opMode.gamepad2.left_bumper) {
+            } else if (this.opMode.gamepad1.left_bumper) {
                 position = MAX_POS;
             }
         }

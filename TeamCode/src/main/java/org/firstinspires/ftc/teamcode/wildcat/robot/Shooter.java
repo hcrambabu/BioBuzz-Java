@@ -28,20 +28,20 @@ public class Shooter {
 
     private static final double MIN_SPEED = 0.0;
     private static final double MAX_SPEED = THEORETICAL_MAX_VELOCITY;
-    private static final double SPEED_CHANGE = 50.0;
+    private static final double SPEED_CHANGE = 50.0;      // Gamepad2 bumpers
+    private static final double SPEED_CHANGE_FINE = 5.0;  // Gamepad2 D-pad left/right
     public static double VELOCITY_TOLERANCE = 80.0; // Ticks/sec tolerance for speed ready (~170 RPM)
 
-    // Pollen speed curve (Min/Max Distance & Min/Max Speed)
-    public static double POLLEN_MIN_DIST = 20.0;    // inches
-    public static double POLLEN_MAX_DIST = 120.0;   // inches
-    public static double POLLEN_MIN_SPEED = 1000.0; // ticks/sec (~2140 RPM)
-    public static double POLLEN_MAX_SPEED = 2200.0; // ticks/sec (~4714 RPM)
-
-    // Nectar speed curve (Heavier ball -> higher required speed, capped at realistic max ~2500 ticks/sec = 5357 RPM)
-    public static double NECTAR_MIN_DIST = 20.0;    // inches
-    public static double NECTAR_MAX_DIST = 120.0;   // inches
-    public static double NECTAR_MIN_SPEED = 1400.0; // ticks/sec (~3000 RPM)
-    public static double NECTAR_MAX_SPEED = 2500.0; // ticks/sec (~5357 RPM)
+    // Distance (inches) -> flywheel speed (ticks/sec) lookup tables, SORTED by ascending distance.
+    // Speed is linearly interpolated between neighbouring measured points (a piecewise curve through the data)
+    // and clamped to the first/last point outside the measured range.
+    // The 2-point defaults below reproduce the old linear curve until real measured data is entered.
+    // Pollen: measured midpoints of the scoring band (min/max) - 30..50 in. TODO: extend beyond 50 in.
+    public static double[] POLLEN_DISTANCES = {30.0, 35.0, 40.0, 44.0, 50.0};
+    public static double[] POLLEN_SPEEDS = {940.0, 950.0, 960.0, 995.0, 1050.0};
+    // Nectar: NOT yet measured (old linear placeholder)
+    public static double[] NECTAR_DISTANCES = {20.0, 120.0};
+    public static double[] NECTAR_SPEEDS = {1400.0, 2500.0};
 
     // Velocity PIDF Parameters for Flywheel Recovery & Control
     public static double KF = 1.0 / THEORETICAL_MAX_VELOCITY; // ~0.0003571
@@ -71,6 +71,7 @@ public class Shooter {
     private double integral = 0.0;
     private double lastPidTime = 0.0;
     private double motorPower = 0.0;
+    private double smoothedVelocity = 0.0; // display only: averages out the ~20 ticks/s encoder quantization
 
     public Shooter(OpMode opMode) {
         this.opMode = opMode;
@@ -101,14 +102,21 @@ public class Shooter {
             autoSpeedEnabled = !autoSpeedEnabled;
         }
 
-        // Fine tuning speed adjustments with Gamepad1 bumpers
+        // Manual speed: Gamepad2 bumpers = +/-50, Gamepad2 D-pad right/left = +/-5 (repeats every 0.15 s while held)
         if (elapsedTime.seconds() > 0.15) {
-            if (this.opMode.gamepad1.left_bumper) {
+            double change = 0.0;
+            if (this.opMode.gamepad2.right_bumper) {
+                change = SPEED_CHANGE;
+            } else if (this.opMode.gamepad2.left_bumper) {
+                change = -SPEED_CHANGE;
+            } else if (this.opMode.gamepad2.dpad_right) {
+                change = SPEED_CHANGE_FINE;
+            } else if (this.opMode.gamepad2.dpad_left) {
+                change = -SPEED_CHANGE_FINE;
+            }
+            if (change != 0.0) {
                 elapsedTime.reset();
-                manualSpeed = Math.max(MIN_SPEED, manualSpeed - SPEED_CHANGE);
-            } else if (this.opMode.gamepad1.right_bumper) {
-                elapsedTime.reset();
-                manualSpeed = Math.min(MAX_SPEED, manualSpeed + SPEED_CHANGE);
+                manualSpeed = Math.max(MIN_SPEED, Math.min(MAX_SPEED, manualSpeed + change));
             }
         }
 
@@ -136,6 +144,7 @@ public class Shooter {
 
         double actualVelocity = this.shooterMotor.getVelocity();
         double error = targetSpeed - actualVelocity;
+        smoothedVelocity += 0.1 * (actualVelocity - smoothedVelocity);
 
         if (targetSpeed <= 0.0) {
             motorPower = 0.0;
@@ -160,10 +169,13 @@ public class Shooter {
 
         // Detailed Shooter Flywheel Telemetry
         this.opMode.telemetry.addLine("--- SHOOTER FLYWHEEL & PIDF ---");
-        this.opMode.telemetry.addData("Shooter Mode", autoSpeedEnabled ? "AUTO (G1 X Toggle)" : "MANUAL (G1 Bumpers)");
+        this.opMode.telemetry.addData("Shooter Mode", autoSpeedEnabled ? "AUTO (G2 X Toggle)" : "MANUAL (G2 Bumpers +/-50, Dpad L/R +/-5)");
+        // Shot distance shown next to speed so (distance, speed) pairs can be recorded for the curve
+        this.opMode.telemetry.addData("Shot Distance", hasTarget ? String.format("%.1f in", currentDistanceInches) : "N/A");
         this.opMode.telemetry.addData("Detected Ball", detectedBallType.name());
         this.opMode.telemetry.addData("Target Speed", "%.1f ticks/s (%.1f RPM)", targetSpeed, (targetSpeed / MOTOR_TICKS_PER_REV) * 60.0);
         this.opMode.telemetry.addData("Actual Speed", "%.1f ticks/s (%.1f RPM)", actualVelocity, (actualVelocity / MOTOR_TICKS_PER_REV) * 60.0);
+        this.opMode.telemetry.addData("Actual Speed (smoothed)", "%.1f ticks/s (error %.1f)", smoothedVelocity, targetSpeed - smoothedVelocity);
         this.opMode.telemetry.addData("Velocity Error", "%.1f ticks/s", error);
         this.opMode.telemetry.addData("Motor Power Output", "%.2f", motorPower);
         this.opMode.telemetry.addData("Shooter Speed Ready", isSpeedReady());
@@ -200,15 +212,31 @@ public class Shooter {
     }
 
     public double calculateAutoSpeed(double distanceInches, BallType ballType) {
-        double minDist = (ballType == BallType.NECTAR) ? NECTAR_MIN_DIST : POLLEN_MIN_DIST;
-        double maxDist = (ballType == BallType.NECTAR) ? NECTAR_MAX_DIST : POLLEN_MAX_DIST;
-        double minSpeed = (ballType == BallType.NECTAR) ? NECTAR_MIN_SPEED : POLLEN_MIN_SPEED;
-        double maxSpeed = (ballType == BallType.NECTAR) ? NECTAR_MAX_SPEED : POLLEN_MAX_SPEED;
+        double speed = (ballType == BallType.NECTAR)
+                ? interpolate(NECTAR_DISTANCES, NECTAR_SPEEDS, distanceInches)
+                : interpolate(POLLEN_DISTANCES, POLLEN_SPEEDS, distanceInches);
+        return Math.max(MIN_SPEED, Math.min(MAX_SPEED, speed));
+    }
 
-        double clampedDist = Math.max(minDist, Math.min(maxDist, distanceInches));
-        double ratio = (clampedDist - minDist) / (maxDist - minDist);
-
-        return minSpeed + ratio * (maxSpeed - minSpeed);
+    /**
+     * Piecewise-linear interpolation through (xs[i], ys[i]). xs must be sorted ascending.
+     * Values outside the table are clamped to the end points (never extrapolated).
+     */
+    public static double interpolate(double[] xs, double[] ys, double x) {
+        int n = Math.min(xs.length, ys.length);
+        if (n == 0) return 0.0;
+        if (n == 1 || x <= xs[0]) return ys[0];
+        if (x >= xs[n - 1]) return ys[n - 1];
+        for (int i = 1; i < n; i++) {
+            if (x <= xs[i]) {
+                double x0 = xs[i - 1];
+                double x1 = xs[i];
+                if (x1 - x0 <= 1e-9) return ys[i];
+                double t = (x - x0) / (x1 - x0);
+                return ys[i - 1] + t * (ys[i] - ys[i - 1]);
+            }
+        }
+        return ys[n - 1];
     }
 
     public boolean isSpeedReady() {

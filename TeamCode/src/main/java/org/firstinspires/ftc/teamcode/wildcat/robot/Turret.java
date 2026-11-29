@@ -4,6 +4,7 @@ import com.bylazar.configurables.annotations.Configurable;
 import com.pedropathing.follower.Follower;
 import com.pedropathing.math.Pose;
 import com.qualcomm.hardware.limelightvision.LLResult;
+import com.qualcomm.hardware.limelightvision.LLResultTypes;
 import com.qualcomm.hardware.limelightvision.Limelight3A;
 import com.qualcomm.hardware.rev.RevHubOrientationOnRobot;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
@@ -16,8 +17,25 @@ import com.qualcomm.robotcore.hardware.Servo;
 import com.qualcomm.robotcore.util.ElapsedTime;
 
 import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
-import org.firstinspires.ftc.robotcore.external.navigation.AngularVelocity;
 
+import java.util.List;
+
+/**
+ * Vision + odometry guided turret.
+ *
+ * Angle conventions:
+ *  - Field / Pedro headings: degrees CCW from +X (standard math convention).
+ *  - Turret relative angle: degrees CLOCKWISE (right) from robot front. Positive servo power = right = ticks increase.
+ *  - So the field direction the turret/camera points at is: robotHeading - turretRelativeAngle.
+ *
+ * Control strategy (every loop):
+ *  1. Odometry aim: compute the turret angle that points at the target Hive center from the Pedro pose.
+ *     This always works (even with no tag in view) and is what keeps the turret on target while driving.
+ *  2. Vision refinement: if tags from the target Hive are visible, the setpoint becomes
+ *     currentTurretAngle + txCenter (exact correction from the camera).
+ *  3. One position PID on the turret encoder drives to the setpoint, plus a velocity feedforward equal to
+ *     how fast the odometry aim angle is changing (robot spin + translation) so the turret leads the motion.
+ */
 @Configurable
 public class Turret {
 
@@ -36,24 +54,44 @@ public class Turret {
     public static final int MIN_ALLOWED_TICKS = -HALF_TURN_TICKS;         // Left -180 degrees (-22,118 ticks)
     public static final int MAX_ALLOWED_TICKS = HALF_TURN_TICKS;          // Right +180 degrees (+22,118 ticks)
 
-    // Camera offset: 88.5 mm = 3.48425 inches behind robot center
+    // Camera offset: 88.5 mm = 3.48425 inches behind the turret rotation axis (assumed at robot center)
     public static final double LIMELIGHT_OFFSET_BEHIND_CENTER_INCHES = 88.5 / 25.4;
 
-    // Alignment PID & Control parameters
+    // Hive (target) field locations, Pedro coordinates in inches
+    public static final double RED_HIVE_X = 60.0;
+    public static final double BLUE_HIVE_X = 84.0;
+    public static final double AUDIENCE_HIVE_Y = 48.0;
+    public static final double BACK_HIVE_Y = 96.0;
+
+    // Turret position controller (error in degrees -> CR servo power)
     public static double KP = 0.035;
     public static double KI = 0.001;
     public static double KD = 0.003;
-    public static double KP_ENCODER = 0.02; // Position Seeking PID gain
-    public static double K_GYRO_FF = 0.0025; // Chassis rotation counter-feedforward
-    public static double DEADBAND_DEG = 1.0;
+    public static double MAX_INTEGRAL_POWER = 0.15;   // anti-windup cap on the I term contribution
+    // Velocity feedforward: power per deg/s of required turret motion (robot spin + driving around the target)
+    public static double K_VELOCITY_FF = 0.0025;
+    public static double VELOCITY_FF_FILTER = 0.5;    // low-pass alpha (0..1); lower = smoother but laggier
+    public static double DEADBAND_DEG = 1.0;          // turret stops correcting once error is inside this...
+    public static double SETTLE_EXIT_DEG = 2.0;       // ...and only resumes once error exceeds this (hysteresis, stops twitching)
+    public static double FF_MIN_RATE_DEG_PER_SEC = 3.0; // ignore aim-rate noise below this when the robot is still
     public static double MAX_TURRET_POWER = 0.8;
-    public static double SWEEP_POWER = 0.25;
-    public static double HOMING_POWER = 0.25; // Search power for magnetic switch
+    public static double HOMING_POWER = 0.25;         // Search power for magnetic switch
+    public static double SETPOINT_LIMIT_MARGIN_DEG = 2.0; // keep setpoints this far inside the +/-180 soft limits
+
+    // Vision / distance options
+    public static double HIVE_TAG_MATCH_TOLERANCE_IN = 10.0; // tag must be within this X distance of the target Hive center
+    public static boolean USE_ODOMETRY_DISTANCE = true;     // shooter distance from Pedro pose (true) or Limelight ty (false)
+    public static boolean ENABLE_VISION_POSE_CORRECTION = false; // nudge Pedro pose toward the AprilTag-derived pose
+    public static double POSE_CORRECTION_GAIN = 0.1;        // fraction of the error applied per loop
+    public static double POSE_CORRECTION_MAX_JUMP_IN = 12.0; // reject vision poses further than this from odometry
+    // Vision correction of the odometry aim (kept after tags drop out, so no jump between vision/odometry)
+    public static double VISION_OFFSET_FILTER = 0.3;   // low-pass alpha per loop (0..1)
+    public static double MAX_VISION_OFFSET_DEG = 15.0; // bigger disagreement = odometry is badly off, aim by vision directly
 
     // Distance Calculation parameters (inches & degrees)
     public static double CAMERA_HEIGHT_INCHES = 13.7795;
     public static double TARGET_HEIGHT_INCHES = 59.55;
-    public static double CAMERA_MOUNT_ANGLE_DEG = 55.08;
+    public static double CAMERA_MOUNT_ANGLE_DEG = 52.0;
 
     private final OpMode opMode;
     private final CRServoImplEx turretServo;
@@ -62,7 +100,7 @@ public class Turret {
     private final IMU imu;
     private final DigitalChannel megSwitch;
 
-    // goBILDA PWM RGB Indicator Light ("color")
+    // goBILDA PWM RGB Indicator Light
     private Servo goBildaRgbServo = null;
 
     private final ElapsedTime timer;
@@ -76,12 +114,25 @@ public class Turret {
     private double txRaw = 0.0;
     private double txCenter = 0.0;
     private double ty = 0.0;
-    private double distanceInches = 0.0;
+    private double distanceInches = 0.0;          // Limelight (ty based) distance to the tag(s)
+    private double odometryDistanceInches = 0.0;  // Pedro pose distance to the target Hive center
+    private boolean hasOdometryDistance = false;
     private int fiducialId = -1;
+    private int visibleHiveTagCount = 0;
+    private String rawVisionStatus = "";
 
     private double lastError = 0.0;
     private double integral = 0.0;
     private double lastTime = 0.0;
+    private boolean settled = false;
+    private double visionOffsetDeg = 0.0;
+    private boolean hasVisionOffset = false;
+
+    private double poseAimDeg = 0.0;
+    private double lastPoseAimDeg = 0.0;
+    private boolean hasLastPoseAim = false;
+    private double aimRateDegPerSec = 0.0;
+    private double setpointDeg = 0.0;
 
     private int homingDirection = 1; // 1 for right, -1 for left
     private int homingStartPos = 0;
@@ -181,49 +232,231 @@ public class Turret {
             return;
         }
 
-        // Toggle auto-align mode using Gamepad1 Y button with debounce
+        // Toggle auto-align mode using Gamepad2 Y button with debounce
         if (buttonTimer.seconds() > 0.3 && this.opMode.gamepad2.y) {
             buttonTimer.reset();
             autoAlignEnabled = !autoAlignEnabled;
         }
 
-        Pose robotPose = (follower != null) ? follower.pose() : new Pose(72, 72, 0);
+        double now = timer.seconds();
+        double dt = now - lastTime;
+        if (dt <= 0.0 || dt > 0.2) dt = 0.02;
+        lastTime = now;
 
-        // Read chassis angular velocity (yaw rate) for gyro counter-rotation feedforward
-        AngularVelocity angularVelocity = imu.getRobotAngularVelocity(AngleUnit.DEGREES);
-        double yawRateDegPerSec = angularVelocity.zRotationRate;
-        double gyroCounterFeedforward = -K_GYRO_FF * yawRateDegPerSec;
+        boolean hasPose = (follower != null);
+        Pose robotPose = hasPose ? follower.pose() : new Pose(72, 72, 0);
+        double robotHeadingDeg = Math.toDegrees(robotPose.heading());
+        double currentTurretDeg = getTurretRelativeAngleDeg();
+        double cameraFieldDeg = robotHeadingDeg - currentTurretDeg; // field direction the camera is looking
 
-        // Check Limelight results
-        LLResult result = limelight.getLatestResult();
-        if (result != null && result.isValid()) {
-            targetVisible = true;
-            txRaw = result.getTx();
-            ty = result.getTy();
+        double[] targetHive = getTargetHiveCenter(robotPose, OpModeStorage.alliance);
 
-            // Calculate distance based on Limelight pitch angle (ty)
-            double angleRad = Math.toRadians(CAMERA_MOUNT_ANGLE_DEG + ty);
-            double tanVal = Math.tan(angleRad);
-            if (tanVal > 0.01) {
-                distanceInches = (TARGET_HEIGHT_INCHES - CAMERA_HEIGHT_INCHES) / tanVal;
+        // ---- 1. Odometry aim + velocity feedforward ----
+        if (hasPose) {
+            double dx = targetHive[0] - robotPose.x();
+            double dy = targetHive[1] - robotPose.y();
+            double fieldAngleDeg = Math.toDegrees(Math.atan2(dy, dx));
+            poseAimDeg = normalizeAngleDeg(robotHeadingDeg - fieldAngleDeg);
+            odometryDistanceInches = Math.hypot(dx, dy);
+            hasOdometryDistance = true;
+
+            // How fast the required turret angle is changing (robot rotation + translation around the target)
+            if (hasLastPoseAim) {
+                double rate = normalizeAngleDeg(poseAimDeg - lastPoseAimDeg) / dt;
+                aimRateDegPerSec += VELOCITY_FF_FILTER * (rate - aimRateDegPerSec);
+            }
+            lastPoseAimDeg = poseAimDeg;
+            hasLastPoseAim = true;
+        } else {
+            hasOdometryDistance = false;
+            hasLastPoseAim = false;
+            // Fallback: IMU yaw rate. Chassis turning CCW (+) means the turret must turn RIGHT (+) to hold aim.
+            aimRateDegPerSec = imu.getRobotAngularVelocity(AngleUnit.DEGREES).zRotationRate;
+        }
+        double velocityFeedforward = (Math.abs(aimRateDegPerSec) < FF_MIN_RATE_DEG_PER_SEC)
+                ? 0.0 : K_VELOCITY_FF * aimRateDegPerSec;
+
+        // ---- 2. Vision (only tags that belong to the Hive we are aiming at) ----
+        updateVision(follower, hasPose, targetHive, cameraFieldDeg);
+
+        // ---- 3. Setpoint ----
+        // Setpoint = odometry aim + vision correction. Vision updates the correction while tags are visible;
+        // when tags drop out the last correction is kept, so the setpoint does not jump.
+        boolean haveSetpoint = true;
+        boolean directVision = false;
+        if (hasPose) {
+            if (targetVisible) {
+                double measuredOffset = normalizeAngleDeg(currentTurretDeg + txCenter - poseAimDeg);
+                if (Math.abs(measuredOffset) <= MAX_VISION_OFFSET_DEG) {
+                    visionOffsetDeg = hasVisionOffset
+                            ? visionOffsetDeg + VISION_OFFSET_FILTER * (measuredOffset - visionOffsetDeg)
+                            : measuredOffset;
+                    hasVisionOffset = true;
+                } else {
+                    directVision = true; // odometry disagrees a lot: trust the camera this loop
+                }
+            }
+            setpointDeg = directVision
+                    ? currentTurretDeg + txCenter
+                    : poseAimDeg + (hasVisionOffset ? visionOffsetDeg : 0.0);
+        } else if (targetVisible) {
+            setpointDeg = currentTurretDeg + txCenter;
+        } else {
+            haveSetpoint = false;
+        }
+        double limit = 180.0 - SETPOINT_LIMIT_MARGIN_DEG;
+        setpointDeg = Math.max(-limit, Math.min(limit, normalizeAngleDeg(setpointDeg)));
+
+        double manualRight = this.opMode.gamepad2.right_trigger; // Positive power = Turn Right
+        double manualLeft = this.opMode.gamepad2.left_trigger;   // Negative power = Turn Left
+        double turretPower;
+        double error = setpointDeg - currentTurretDeg;
+
+        // Manual override takes precedence over auto tracking
+        if (manualRight > 0.05) {
+            turretPower = manualRight;
+            isAligned = false;
+            integral = 0.0;
+        } else if (manualLeft > 0.05) {
+            turretPower = -manualLeft;
+            isAligned = false;
+            integral = 0.0;
+        } else if (autoAlignEnabled && haveSetpoint) {
+            // Hysteresis: settle inside DEADBAND_DEG, only start correcting again past SETTLE_EXIT_DEG
+            if (Math.abs(error) <= DEADBAND_DEG) {
+                settled = true;
+            } else if (Math.abs(error) > SETTLE_EXIT_DEG) {
+                settled = false;
             }
 
-            if (!result.getFiducialResults().isEmpty()) {
-                fiducialId = result.getFiducialResults().get(0).getFiducialId();
+            if (settled) {
+                // On target: only feedforward, so the turret keeps up with robot motion without hunting
+                turretPower = velocityFeedforward;
+                integral = 0.0;
+                isAligned = targetVisible;
             } else {
-                fiducialId = -1;
+                isAligned = false;
+                integral += error * dt;
+                double maxI = (KI > 0) ? MAX_INTEGRAL_POWER / KI : 0.0;
+                integral = Math.max(-maxI, Math.min(maxI, integral));
+                double derivative = (error - lastError) / dt;
+                turretPower = KP * error + KI * integral + KD * derivative + velocityFeedforward;
             }
+            turretPower = Math.max(-MAX_TURRET_POWER, Math.min(MAX_TURRET_POWER, turretPower));
+        } else {
+            turretPower = 0.0;
+            isAligned = false;
+        }
+        lastError = error;
 
-            // Calculate angle offset from detected AprilTag to Cluster Center (Hive Center)
-            double offsetInches = getTagOffsetToClusterCenterInches(fiducialId);
-            double offsetAngleDeg = (distanceInches > 0) ? Math.toDegrees(Math.atan2(offsetInches, distanceInches)) : 0.0;
-            txCenter = txRaw + offsetAngleDeg;
+        // Apply power with soft limit protection (-22118 to +22118 ticks)
+        setTurretPowerWithSoftLimits(turretPower);
 
-            // Correct robot position drift using AprilTag location
-            if (follower != null && fiducialId >= 30 && fiducialId <= 45 && distanceInches > 0) {
-                correctRobotPose(follower, fiducialId, txRaw, distanceInches);
+        // Update goBILDA PWM RGB Indicator Light based on alignment error
+        updateIndicatorLight(isAligned, txCenter, targetVisible);
+
+        // Detailed Turret Tuning & Status Telemetry
+        this.opMode.telemetry.addLine("--- ROBOT POSE & TARGETING ---");
+        this.opMode.telemetry.addData("Alliance", OpModeStorage.alliance);
+        this.opMode.telemetry.addData("Robot Position (X, Y)", "X=%.2f in, Y=%.2f in", robotPose.x(), robotPose.y());
+        this.opMode.telemetry.addData("Robot Heading", "%.1f deg", robotHeadingDeg);
+        this.opMode.telemetry.addData("Target Hive Center (X, Y)", "X=%.1f in, Y=%.1f in", targetHive[0], targetHive[1]);
+        this.opMode.telemetry.addData("Odometry Distance to Hive", hasOdometryDistance ? String.format("%.1f in", odometryDistanceInches) : "N/A");
+
+        this.opMode.telemetry.addLine("--- TURRET TUNING & STATUS ---");
+        this.opMode.telemetry.addData("Turret Homed", isHomed);
+        this.opMode.telemetry.addData("Turret Mode", autoAlignEnabled ? "AUTO (G2 Y Toggle)" : "MANUAL (G2 Triggers)");
+        this.opMode.telemetry.addData("Aim Source", targetVisible ? "VISION" : (hasPose ? "ODOMETRY" : "NONE"));
+        this.opMode.telemetry.addData("Vision Correction", hasVisionOffset ? String.format("%.2f deg", visionOffsetDeg) : "none yet");
+        this.opMode.telemetry.addData("Turret Angle / Setpoint", "%.2f / %.2f deg", currentTurretDeg, setpointDeg);
+        this.opMode.telemetry.addData("Odometry Aim Angle", "%.2f deg", poseAimDeg);
+        this.opMode.telemetry.addData("Turret Field Angle", "%.2f deg", getTurretFieldAngleDeg(robotPose.heading()));
+        this.opMode.telemetry.addData("Aim Rate / Vel FF", "%.1f deg/s / %.3f", aimRateDegPerSec, velocityFeedforward);
+        this.opMode.telemetry.addData("Turret Servo Power", "%.3f", turretPower);
+        this.opMode.telemetry.addData("REV Encoder Ticks", "%d / [-22118, +22118]", revEncoder.getCurrentPosition());
+
+        this.opMode.telemetry.addLine("--- LIMELIGHT TARGETING ---");
+        this.opMode.telemetry.addData("Target Visible (hive tags)", "%b (%d)", targetVisible, visibleHiveTagCount);
+        this.opMode.telemetry.addData("Turret Aligned to Hive", isAligned);
+        this.opMode.telemetry.addData("AprilTag ID", fiducialId);
+        this.opMode.telemetry.addData("Limelight txRaw / txCenter", "%.2f / %.2f deg", txRaw, txCenter);
+        this.opMode.telemetry.addData("Limelight ty", "%.2f deg", ty);
+        this.opMode.telemetry.addData("Vision Distance", "%.2f in", distanceInches);
+        this.opMode.telemetry.addData("LL Raw", rawVisionStatus);
+    }
+
+    /**
+     * Reads Limelight fiducials, keeps only tags on the target Hive, and computes the angle to the Hive center
+     * (averaged over all visible Hive tags).
+     */
+    private void updateVision(Follower follower, boolean hasPose, double[] targetHive, double cameraFieldDeg) {
+        LLResult result = limelight.getLatestResult();
+
+        double sumCenter = 0.0;
+        double sumDist = 0.0;
+        int count = 0;
+        int bestId = -1;
+        double bestTx = 0.0, bestTy = 0.0, bestDist = 0.0;
+
+        // Diagnostics: what the Limelight actually returned and why each tag was used/rejected
+        StringBuilder raw = new StringBuilder();
+        if (result == null) {
+            raw.append("result=null (no data from Limelight)");
+        } else {
+            raw.append("valid=").append(result.isValid())
+                    .append(" pipe=").append(result.getPipelineIndex())
+                    .append(" tags=").append(result.getFiducialResults().size());
+        }
+
+        if (result != null && result.isValid()) {
+            // Lateral (camera-right) component of a field +X offset is sin(cameraFieldAngle).
+            // Without a pose, assume we are viewing from the south (facing +Y), i.e. +X is to the right.
+            double rightPerFieldX = hasPose ? Math.sin(Math.toRadians(cameraFieldDeg)) : 1.0;
+
+            List<LLResultTypes.FiducialResult> fiducials = result.getFiducialResults();
+            for (LLResultTypes.FiducialResult f : fiducials) {
+                int id = f.getFiducialId();
+                double tagTx = f.getTargetXDegrees();
+                double tagTy = f.getTargetYDegrees();
+                raw.append(String.format(" | id%d tx%.1f ty%.1f", id, tagTx, tagTy));
+                if (id < 30 || id > 45) { raw.append(" REJ:id-range"); continue; }
+
+                double hiveX = hasPose ? targetHive[0] : getHiveCenterXForTag(id);
+                if (hasPose && !isTagOnHive(id, targetHive)) { raw.append(" REJ:other-hive"); continue; }
+
+                double dist = distanceFromTy(tagTy);
+                if (dist <= 0.0) { raw.append(" REJ:dist"); continue; }
+                raw.append(" OK");
+
+                double lateralInches = (hiveX - getTagFieldX(id)) * rightPerFieldX;
+                double centerTx = tagTx + Math.toDegrees(Math.atan2(lateralInches, dist));
+
+                sumCenter += centerTx;
+                sumDist += dist;
+                count++;
+
+                if (bestId < 0 || Math.abs(tagTx) < Math.abs(bestTx)) {
+                    bestId = id;
+                    bestTx = tagTx;
+                    bestTy = tagTy;
+                    bestDist = dist;
+                }
             }
+        }
 
+        rawVisionStatus = raw.toString();
+        visibleHiveTagCount = count;
+        if (count > 0) {
+            targetVisible = true;
+            txCenter = sumCenter / count;
+            distanceInches = sumDist / count;
+            fiducialId = bestId;
+            txRaw = bestTx;
+            ty = bestTy;
+
+            if (ENABLE_VISION_POSE_CORRECTION && hasPose) {
+                correctRobotPose(follower, bestId, bestTx, bestDist, cameraFieldDeg);
+            }
         } else {
             targetVisible = false;
             isAligned = false;
@@ -231,121 +464,16 @@ public class Turret {
             txRaw = 0.0;
             txCenter = 0.0;
         }
+    }
 
-        double manualRight = this.opMode.gamepad2.right_trigger; // Positive power = Turn Right
-        double manualLeft = this.opMode.gamepad2.left_trigger;   // Negative power = Turn Left
-        double turretPower;
-
-        // Manual override takes precedence over auto tracking & auto search
-        if (manualRight > 0.05) {
-            turretPower = manualRight; // Positive power rotates right
-            isAligned = false;
-        } else if (manualLeft > 0.05) {
-            turretPower = -manualLeft; // Negative power rotates left
-            isAligned = false;
-        } else if (autoAlignEnabled) {
-            if (targetVisible) {
-                // PID Alignment control to drive txCenter angle to 0 (straight at Hive center)
-                double currentTime = timer.seconds();
-                double dt = currentTime - lastTime;
-                if (dt <= 0.0 || dt > 0.2) dt = 0.02;
-
-                double error = txCenter;
-                if (Math.abs(error) <= DEADBAND_DEG) {
-                    turretPower = 0.0;
-                    isAligned = true;
-                    integral = 0.0;
-                } else {
-                    isAligned = false;
-                    integral += error * dt;
-                    double derivative = (error - lastError) / dt;
-                    turretPower = KP * error + KI * integral + KD * derivative;
-                    // Add gyro counter-rotation feedforward so fast robot turns don't break tracking
-                    turretPower += gyroCounterFeedforward;
-                    turretPower = Math.max(-MAX_TURRET_POWER, Math.min(MAX_TURRET_POWER, turretPower));
-                }
-
-                lastError = error;
-                lastTime = currentTime;
-            } else if (follower != null) {
-                // Smart Field-Oriented Search using revEncoder + Pedro Pathing Pose
-                double[] targetHive = getTargetHiveCenter(robotPose, OpModeStorage.alliance);
-                double targetX = targetHive[0];
-                double targetY = targetHive[1];
-
-                double dx = targetX - robotPose.x();
-                double dy = targetY - robotPose.y();
-                double fieldAngleDeg = Math.toDegrees(Math.atan2(dy, dx));
-                double robotHeadingDeg = Math.toDegrees(robotPose.heading());
-
-                // Desired relative angle with respect to robot chassis (Positive = Turn Right, Negative = Turn Left)
-                double desiredTurretRelativeAngle = normalizeAngleDeg(robotHeadingDeg - fieldAngleDeg);
-
-                // Convert desired relative angle to target encoder ticks (-22118 to +22118)
-                // Center (Straight ahead) = 0 ticks
-                double targetEncoderTicks = desiredTurretRelativeAngle * TICKS_PER_DEGREE;
-                targetEncoderTicks = Math.max(MIN_ALLOWED_TICKS + 250, Math.min(MAX_ALLOWED_TICKS - 250, targetEncoderTicks));
-
-                // Closed-loop encoder position tracking
-                double currentTicks = revEncoder.getCurrentPosition();
-                double encoderErrorTicks = targetEncoderTicks - currentTicks;
-                double encoderErrorDeg = encoderErrorTicks / TICKS_PER_DEGREE;
-
-                if (Math.abs(encoderErrorDeg) <= DEADBAND_DEG) {
-                    turretPower = 0.0;
-                } else {
-                    turretPower = KP_ENCODER * encoderErrorDeg + gyroCounterFeedforward;
-                    turretPower = Math.max(-SWEEP_POWER, Math.min(SWEEP_POWER, turretPower));
-                }
-                isAligned = false;
-            } else {
-                turretPower = 0.0;
-                isAligned = false;
-            }
-        } else {
-            turretPower = 0.0;
-            isAligned = false;
-        }
-
-        // Apply power with soft limit protection (-22118 to +22118 ticks)
-        setTurretPowerWithSoftLimits(turretPower);
-
-        // Update goBILDA PWM RGB Indicator Light ("color") based on alignment error
-        updateIndicatorLight(isAligned, txCenter, targetVisible);
-
-        // Detailed Turret Tuning & Status Telemetry
-        double robotHeadingDeg = Math.toDegrees(robotPose.heading());
-        double currentFieldAngle = getTurretFieldAngleDeg(robotPose.heading());
-        double[] targetHive = getTargetHiveCenter(robotPose, OpModeStorage.alliance);
-
-        this.opMode.telemetry.addLine("--- ROBOT POSE & TARGETING ---");
-        this.opMode.telemetry.addData("Alliance", OpModeStorage.alliance);
-        this.opMode.telemetry.addData("Robot Position (X, Y)", "X=%.2f in, Y=%.2f in", robotPose.x(), robotPose.y());
-        this.opMode.telemetry.addData("Robot Heading", "%.1f deg", robotHeadingDeg);
-        this.opMode.telemetry.addData("Target Hive Center (X, Y)", "X=%.1f in, Y=%.1f in", targetHive[0], targetHive[1]);
-
-        this.opMode.telemetry.addLine("--- TURRET TUNING & STATUS ---");
-        this.opMode.telemetry.addData("Magnetic Switch Pressed", isMagSwitchPressed());
-        this.opMode.telemetry.addData("Turret Homed", isHomed);
-        this.opMode.telemetry.addData("Turret Mode", autoAlignEnabled ? "AUTO (G1 Y Toggle)" : "MANUAL (G2 Triggers)");
-        this.opMode.telemetry.addData("Turret Relative Angle", "%.2f deg", getTurretRelativeAngleDeg());
-        this.opMode.telemetry.addData("Turret Total Field Angle", "%.2f deg", currentFieldAngle);
-        this.opMode.telemetry.addData("Turret Servo Power", "%.3f", turretPower);
-        this.opMode.telemetry.addData("REV Encoder Ticks", "%d / [-22118, +22118]", revEncoder.getCurrentPosition());
-
-        this.opMode.telemetry.addLine("--- LIMELIGHT TARGETING & PID ---");
-        this.opMode.telemetry.addData("Target Visible", targetVisible);
-        this.opMode.telemetry.addData("Turret Aligned to Hive", isAligned);
-        this.opMode.telemetry.addData("AprilTag ID", fiducialId);
-        this.opMode.telemetry.addData("Limelight txRaw", "%.2f deg", txRaw);
-        this.opMode.telemetry.addData("Target txCenter Error", "%.2f deg", txCenter);
-        this.opMode.telemetry.addData("Limelight ty", "%.2f deg", ty);
-        this.opMode.telemetry.addData("Target Distance", "%.2f in", distanceInches);
-        this.opMode.telemetry.addData("PID Gains (P/I/D)", "P=%.4f, I=%.4f, D=%.4f", KP, KI, KD);
+    private double distanceFromTy(double tyDeg) {
+        double tanVal = Math.tan(Math.toRadians(CAMERA_MOUNT_ANGLE_DEG + tyDeg));
+        if (tanVal <= 0.01) return 0.0;
+        return (TARGET_HEIGHT_INCHES - CAMERA_HEIGHT_INCHES) / tanVal;
     }
 
     /**
-     * Updates goBILDA PWM RGB Indicator Light ("color") based on alignment error.
+     * Updates goBILDA PWM RGB Indicator Light based on alignment error.
      * Position 0.50 = Solid Pure Green (Aligned / Near Zero Error).
      * Position 0.40 = Light Green / Lime (Close Error 1-5 deg).
      * Position 0.30 = Yellow (Moderate Error 5-10 deg).
@@ -357,21 +485,16 @@ public class Turret {
         double absError = Math.abs(errorDeg);
 
         if (!visible) {
-            // Target lost: Red light (1100 us)
             goBildaRgbServo.setPosition(0.10);
         } else if (aligned || absError <= DEADBAND_DEG) {
-            // Perfectly Aligned: Pure Solid Green (1500 us)
             goBildaRgbServo.setPosition(0.50);
         } else if (absError <= 5.0) {
-            // Close to alignment (1 to 5 deg error): Light Green / Lime (1400 to 1500 us)
             double pos = 0.50 - (absError / 5.0) * 0.10;
             goBildaRgbServo.setPosition(pos);
         } else if (absError <= 10.0) {
-            // Moderate error (5 to 10 deg error): Yellow (1300 to 1400 us)
             double pos = 0.40 - ((absError - 5.0) / 5.0) * 0.10;
             goBildaRgbServo.setPosition(pos);
         } else {
-            // Off target (> 10 deg error): Red (1100 us)
             goBildaRgbServo.setPosition(0.10);
         }
     }
@@ -393,70 +516,74 @@ public class Turret {
     }
 
     /**
-     * Calculates turret angle relative to Straight-Forward Zero (0 ticks = 0 deg)
-     * Range: -180 deg (-22118 ticks) to +180 deg (+22118 ticks)
+     * Turret angle relative to Straight-Forward Zero, positive = clockwise (right).
      */
     public double getTurretRelativeAngleDeg() {
         return revEncoder.getCurrentPosition() / TICKS_PER_DEGREE;
     }
 
     /**
-     * Calculates total turret heading in global field coordinates
+     * Field direction (deg, CCW from +X) the turret is pointing. Turret angle is clockwise-positive, so subtract it.
      */
     public double getTurretFieldAngleDeg(double robotHeadingRad) {
-        return normalizeAngleDeg(Math.toDegrees(robotHeadingRad) + getTurretRelativeAngleDeg());
+        return normalizeAngleDeg(Math.toDegrees(robotHeadingRad) - getTurretRelativeAngleDeg());
     }
 
     /**
-     * Corrects Pedro Pathing robot pose using AprilTag field location and Limelight distance
+     * Nudges the Pedro pose toward the pose implied by one AprilTag observation.
+     * Disabled by default (ENABLE_VISION_POSE_CORRECTION) until the camera distance (ty) is verified accurate.
      */
-    private void correctRobotPose(Follower follower, int id, double tx, double distInches) {
-        double tagX = getTagFieldX(id);
-        double tagY = getTagFieldY(id);
-        boolean facingNorth = isTagFacingNorth(id);
+    private void correctRobotPose(Follower follower, int id, double tagTxDeg, double distInches, double cameraFieldDeg) {
+        // Field bearing from camera to tag: camera direction rotated clockwise by tx
+        double bearingRad = Math.toRadians(cameraFieldDeg - tagTxDeg);
+        double camX = getTagFieldX(id) - distInches * Math.cos(bearingRad);
+        double camY = getTagFieldY(id) - distInches * Math.sin(bearingRad);
 
-        Pose currentPose = follower.pose();
-        double headingRad = currentPose.heading();
+        // Camera sits behind the turret axis along its viewing direction -> axis is in front of the camera
+        double camDirRad = Math.toRadians(cameraFieldDeg);
+        double estX = camX + LIMELIGHT_OFFSET_BEHIND_CENTER_INCHES * Math.cos(camDirRad);
+        double estY = camY + LIMELIGHT_OFFSET_BEHIND_CENTER_INCHES * Math.sin(camDirRad);
 
-        // Total Limelight field orientation = Robot Heading + Turret Relative Angle + tx
-        double totalCameraFieldAngleRad = headingRad + Math.toRadians(getTurretRelativeAngleDeg() + tx);
+        if (estX < 0.0 || estX > 144.0 || estY < 0.0 || estY > 144.0) return;
 
-        double camX, camY;
-        if (facingNorth) {
-            camX = tagX - distInches * Math.sin(totalCameraFieldAngleRad);
-            camY = tagY - distInches * Math.cos(totalCameraFieldAngleRad);
-        } else {
-            camX = tagX - distInches * Math.sin(totalCameraFieldAngleRad);
-            camY = tagY + distInches * Math.cos(totalCameraFieldAngleRad);
-        }
+        Pose current = follower.pose();
+        double ex = estX - current.x();
+        double ey = estY - current.y();
+        if (Math.hypot(ex, ey) > POSE_CORRECTION_MAX_JUMP_IN) return;
 
-        // Account for camera offset (88.5 mm = 3.48425 in behind robot center)
-        double correctedX = camX + LIMELIGHT_OFFSET_BEHIND_CENTER_INCHES * Math.cos(headingRad);
-        double correctedY = camY + LIMELIGHT_OFFSET_BEHIND_CENTER_INCHES * Math.sin(headingRad);
-
-        // Sanity check: Ensure corrected pose is within field boundary (0..144)
-        if (correctedX >= 0.0 && correctedX <= 144.0 && correctedY >= 0.0 && correctedY <= 144.0) {
-            follower.setPose(new Pose(correctedX, correctedY, headingRad));
-        }
+        follower.setPose(new Pose(
+                current.x() + POSE_CORRECTION_GAIN * ex,
+                current.y() + POSE_CORRECTION_GAIN * ey,
+                current.heading()));
     }
 
     /**
      * Determines the target Hive center (X, Y) based on alliance and robot Y position
      */
     public static double[] getTargetHiveCenter(Pose robotPose, OpModeStorage.Alliance alliance) {
-        double hiveX = (alliance == OpModeStorage.Alliance.RED) ? 60.0 : 84.0;
+        double hiveX = (alliance == OpModeStorage.Alliance.RED) ? RED_HIVE_X : BLUE_HIVE_X;
         double hiveY;
 
-        if (robotPose.y() > 96.0) {
-            hiveY = 96.0; // Target Back Hive (opposite audience)
-        } else if (robotPose.y() < 48.0) {
-            hiveY = 48.0; // Target Audience Hive
+        if (robotPose.y() > BACK_HIVE_Y) {
+            hiveY = BACK_HIVE_Y; // Target Back Hive (opposite audience)
+        } else if (robotPose.y() < AUDIENCE_HIVE_Y) {
+            hiveY = AUDIENCE_HIVE_Y; // Target Audience Hive
         } else {
-            // Between 48 and 96: target whichever Hive is closer
-            hiveY = (robotPose.y() > 72.0) ? 96.0 : 48.0;
+            // Between the Hives: target whichever Hive is closer
+            hiveY = (robotPose.y() > 72.0) ? BACK_HIVE_Y : AUDIENCE_HIVE_Y;
         }
 
         return new double[]{hiveX, hiveY};
+    }
+
+    public static boolean isTagOnHive(int id, double[] hive) {
+        if (id < 30 || id > 45) return false;
+        return Math.abs(getTagFieldY(id) - hive[1]) < 1.0
+                && Math.abs(getTagFieldX(id) - hive[0]) <= HIVE_TAG_MATCH_TOLERANCE_IN;
+    }
+
+    public static double getHiveCenterXForTag(int id) {
+        return (getTagFieldX(id) < 72.0) ? RED_HIVE_X : BLUE_HIVE_X;
     }
 
     public static double getTagFieldX(int id) {
@@ -474,27 +601,11 @@ public class Turret {
     }
 
     public static double getTagFieldY(int id) {
-        if (id >= 30 && id <= 33) return 96.0;  // Red Back
-        if (id >= 34 && id <= 37) return 48.0;  // Red Audience
-        if (id >= 38 && id <= 41) return 48.0;  // Blue Audience
-        if (id >= 42 && id <= 45) return 96.0;  // Blue Back
+        if (id >= 30 && id <= 33) return AUDIENCE_HIVE_Y;  // Red Audience (verified on field)
+        if (id >= 34 && id <= 37) return BACK_HIVE_Y;      // Red Back (assumed, not yet verified)
+        if (id >= 38 && id <= 41) return AUDIENCE_HIVE_Y;  // Blue Audience (assumed, not yet verified)
+        if (id >= 42 && id <= 45) return BACK_HIVE_Y;      // Blue Back (assumed, not yet verified)
         return 72.0;
-    }
-
-    public static boolean isTagFacingNorth(int id) {
-        return (id >= 34 && id <= 41);
-    }
-
-    public double getTagOffsetToClusterCenterInches(int id) {
-        if (id < 30) return 0.0;
-        int index = (id - 30) % 4;
-        switch (index) {
-            case 0: return 6.50;   // Outer Left tag
-            case 1: return 2.75;   // Inner Left tag
-            case 2: return -2.75;  // Inner Right tag
-            case 3: return -7.00;  // Outer Right tag
-            default: return 0.0;
-        }
     }
 
     private double normalizeAngleDeg(double angleDeg) {
@@ -524,8 +635,25 @@ public class Turret {
         return ty;
     }
 
+    /** Limelight (ty based) distance to the visible Hive tags. */
     public double getDistanceInches() {
         return distanceInches;
+    }
+
+    /** Pedro pose distance from robot center to the target Hive center. */
+    public double getOdometryDistanceInches() {
+        return odometryDistanceInches;
+    }
+
+    /** Distance the shooter should use (odometry by default, see USE_ODOMETRY_DISTANCE). */
+    public double getShotDistanceInches() {
+        if (USE_ODOMETRY_DISTANCE && hasOdometryDistance) return odometryDistanceInches;
+        return distanceInches;
+    }
+
+    public boolean hasShotDistance() {
+        if (USE_ODOMETRY_DISTANCE && hasOdometryDistance) return true;
+        return targetVisible && distanceInches > 0.0;
     }
 
     public int getFiducialId() {
