@@ -17,6 +17,7 @@ import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 
 import org.firstinspires.ftc.teamcode.pedro.Constants;
+import org.firstinspires.ftc.teamcode.wildcat.robot.OpModeStorage;
 
 @Autonomous(name = "AutoPath-Test-1", group = "Autonomous")
 public class AutoPathTest1 extends LinearOpMode {
@@ -48,6 +49,10 @@ public class AutoPathTest1 extends LinearOpMode {
         while (opModeIsActive()) {
             follower.update();
             Scheduler.execute();
+
+            // Hand the final pose to TeleOp so the turret knows where the robot is
+            OpModeStorage.autonomousEndPose = follower.pose();
+            OpModeStorage.hasAutonomousEndPose = true;
 
             // Telemetry streamed to Driver Station and Panels Dashboard
             telemetry.addData("Status", "Autonomous Running");

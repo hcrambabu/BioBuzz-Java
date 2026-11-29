@@ -21,11 +21,19 @@ public class CommonTeleOp extends OpMode {
     protected FlowerKicker flowerKicker;
 
     private ElapsedTime allianceTimer;
+    private ElapsedTime startPoseTimer;
 
     @Override
     public void init() {
         follower = Constants.create(hardwareMap);
         this.allianceTimer = new ElapsedTime();
+        this.startPoseTimer = new ElapsedTime();
+        // Prefer the pose Autonomous left us in; never default to a stale/empty auto pose
+        if (OpModeStorage.hasAutonomousEndPose) {
+            OpModeStorage.startPosition = OpModeStorage.StartPosition.AUTO_END_POSE;
+        } else if (OpModeStorage.startPosition == OpModeStorage.StartPosition.AUTO_END_POSE) {
+            OpModeStorage.startPosition = OpModeStorage.StartPosition.RED_AUDIENCE;
+        }
         this.intake = new InTake(this);
         this.shooter = new Shooter(this);
         this.turret = new Turret(this);
@@ -37,13 +45,25 @@ public class CommonTeleOp extends OpMode {
         // Toggle Alliance during INIT phase with Gamepad1 B button or D-pad Left/Right
         checkAllianceToggle();
 
+        // Select where the robot is placed on the field (Gamepad1 D-pad Up/Down)
+        if (startPoseTimer.seconds() > 0.3 && (gamepad1.dpad_up || gamepad1.dpad_down)) {
+            startPoseTimer.reset();
+            OpModeStorage.StartPosition[] options = OpModeStorage.StartPosition.values();
+            int step = gamepad1.dpad_up ? 1 : options.length - 1;
+            OpModeStorage.startPosition = options[(OpModeStorage.startPosition.ordinal() + step) % options.length];
+        }
+        Pose startPose = OpModeStorage.getStartPose(OpModeStorage.startPosition);
+        telemetry.addData("Alliance (G1 B)", OpModeStorage.alliance);
+        telemetry.addData("Start Position (G1 Dpad Up/Down)", OpModeStorage.startPosition);
+        telemetry.addData("Start Pose", "X=%.1f Y=%.1f H=%.0f deg", startPose.x(), startPose.y(), Math.toDegrees(startPose.heading()));
+
         // Continuously runs homing routine while robot is waiting in INIT phase
          this.turret.initLoop();
     }
 
     @Override
     public void start() {
-        follower.setPose(OpModeStorage.autonomousEndPose);
+        follower.setPose(OpModeStorage.getStartPose(OpModeStorage.startPosition));
         follower.update();
     }
 
@@ -59,7 +79,7 @@ public class CommonTeleOp extends OpMode {
         // Pass follower to Turret for smart pose-based alignment & localization correction
         this.turret.loop(this.follower);
 
-        this.shooter.setTargetDistance(this.turret.getDistanceInches(), this.turret.isTargetVisible());
+        this.shooter.setTargetDistance(this.turret.getShotDistanceInches(), this.turret.hasShotDistance());
         this.shooter.loop();
 
         this.flowerKicker.loop();
@@ -69,6 +89,12 @@ public class CommonTeleOp extends OpMode {
         telemetry.addData("Robot X", robotPose.x());
         telemetry.addData("Robot Y", robotPose.y());
         telemetry.addData("Robot Heading", Math.toDegrees(robotPose.heading()));
+    }
+
+    @Override
+    public void stop() {
+        // Auto pose is consumed; next TeleOp without a fresh Auto must use a preset
+        OpModeStorage.hasAutonomousEndPose = false;
     }
 
     /**
