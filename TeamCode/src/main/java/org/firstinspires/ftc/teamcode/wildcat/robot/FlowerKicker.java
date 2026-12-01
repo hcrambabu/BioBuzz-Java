@@ -1,14 +1,15 @@
 package org.firstinspires.ftc.teamcode.wildcat.robot;
 
+import com.pedropathing.ivy.Command;
+import com.pedropathing.ivy.commands.Commands;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
-import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.ServoImplEx;
 import com.qualcomm.robotcore.util.ElapsedTime;
 
 public class FlowerKicker {
 
-    private static final double MIN_POS = 0.25;
-    private static final double MAX_POS = 0.8;
+    private static final double MIN_POS = 0.3;
+    private static final double MAX_POS = 0.7;
 
     private final OpMode opMode;
     private final ServoImplEx leftServo;
@@ -16,6 +17,7 @@ public class FlowerKicker {
 
     private final ElapsedTime elapsedTime;
     private double position = MAX_POS;
+
     public FlowerKicker(OpMode opMode) {
         this.opMode = opMode;
         this.elapsedTime = new ElapsedTime();
@@ -24,19 +26,35 @@ public class FlowerKicker {
     }
 
     public void loop() {
-        if(elapsedTime.seconds() > 0.3) {
+        if (elapsedTime.seconds() > 0.3) {
             elapsedTime.reset();
             // Gamepad1 bumpers (Gamepad2 bumpers are used for shooter speed)
-            if(this.opMode.gamepad1.right_bumper) {
-                position = MIN_POS;
+            if (this.opMode.gamepad1.right_bumper) {
+                down();
             } else if (this.opMode.gamepad1.left_bumper) {
-                position = MAX_POS;
+                up();
             }
         }
         this.leftServo.setPosition(position);
         this.rightServo.setPosition(position);
 
         this.opMode.telemetry.addData("Set Flower Pos", position);
-        this.opMode.telemetry.addData("Act Flower Pos", this.leftServo.getPosition() +", "+ this.rightServo.getPosition());
+        this.opMode.telemetry.addData("Act Flower Pos", this.leftServo.getPosition() + ", " + this.rightServo.getPosition());
+    }
+
+    public void down() {
+        position = MIN_POS;
+    }
+
+    public void up() {
+        position = MAX_POS;
+    }
+
+    public Command upCommand() {
+        return Commands.instant(this::up);
+    }
+
+    public Command downCommand() {
+        return Commands.instant(this::down);
     }
 }
