@@ -1,6 +1,6 @@
 ---
 name: ftc-biobuzz-wildcat
-description: Project skill for FTC 2026-2027 BioBuzz WildCat codebase. Contains hardware mappings, control architecture, vision targeting algorithms (Limelight 3A AprilTag 36h11), 4-cluster center offsets, Pedro Pathing pose localization, goBILDA 5203 flywheel velocity PIDF control, piecewise-linear interpolation distance tables, color sensor ball classification (Pollen vs Nectar), magnetic switch zeroing homing, StartPosition presets, Pedro Pathing Ivy subsystem commands, field shadowing prevention, and team contribution guidelines.
+description: Project skill for FTC 2026-2027 BioBuzz WildCat codebase. Contains hardware mappings, control architecture, vision targeting algorithms (Limelight 3A AprilTag 36h11), 4-cluster center offsets, Pedro Pathing pose localization, goBILDA 5203 flywheel velocity PIDF control, piecewise-linear interpolation distance tables, color sensor ball classification (Pollen vs Nectar), magnetic switch zeroing homing, StartPosition presets, strategy-pattern autonomous routines, global ServoController pwmDisable on stop, and team contribution guidelines.
 license: WildCat FTC 2026-2027
 metadata:
   author: WildCat Robotics Team
@@ -16,6 +16,8 @@ metadata:
   - pedro-pathing
   - gobilda
   - ivy-commands
+  - pwm-disable
+  - servo-release
 ---
 
 # FTC 2026-2027 BioBuzz WildCat Project Skill & Engineering Standards
@@ -26,40 +28,44 @@ The **WildCat BioBuzz Codebase** controls an FTC robot equipped with a 360° Vis
 
 ---
 
-## 2. Pedro Pathing Autonomous OpModes (`CommonAutoOp`)
+## 2. Guaranteed Servo Disabling & Subsystem Release on Stop (`pwmDisable`)
 
-> [!IMPORTANT]
-> **FIELD SHADOWING RULE (DO NOT REDECLARE `follower`)**:
-> `CommonAutoOp` already declares and initializes `protected Follower follower`.
-> Subclasses extending `CommonAutoOp` **MUST NOT** declare `private Follower follower;` in their class body! Redeclaring `follower` in a subclass shadows the parent field, leaving it `null` and causing a `NullPointerException` inside `PedroCommands.follow(follower, path)`.
+Whenever an OpMode stops (Autonomous or TeleOp), all motors and servos are guaranteed to be unpowered and released by iterating through all `Servo`, `CRServo`, and `ServoController` instances in `hardwareMap`:
 
-### Clean Autonomous OpMode Pattern:
 ```java
-@Autonomous(name = "blue_auton_hive", group = "WildCat")
-public class BlueAutonHive extends CommonAutoOp {
+public class RobotHardware {
 
-    private final PoseFactory poseFactory = PoseFactory.degrees();
-    private final Pose start = poseFactory.of(84, 136, -90);
-    private final Pose point1 = poseFactory.of(134, 96, 0);
+    /**
+     * Releases all motors, CRServos, and position servos across all subsystems when stopping the application.
+     */
+    public void stop() {
+        if (turret != null) turret.stop();
+        if (shooter != null) shooter.stop();
+        if (flowerKicker != null) flowerKicker.stop();
+        if (intake != null) intake.stop();
 
-    public BlueAutonHive() {
-        OpModeStorage.startPosition = OpModeStorage.StartPosition.BLUE_BACK;
-    }
-
-    @Override
-    public Command autoRoutine() {
-        return sequential(
-                intakeStart(),
-                follow(path1()), // Uses inherited follower instance safely!
-                intakeStop()
-        );
-    }
-
-    public Path path1() {
-        return Paths.line(start, point1).linear(start, point1);
+        // Safely disable PWM on all Servos, CRServos, and ServoControllers in hardwareMap
+        if (opMode != null && opMode.hardwareMap != null) {
+            for (com.qualcomm.robotcore.hardware.Servo servo : opMode.hardwareMap.getAll(com.qualcomm.robotcore.hardware.Servo.class)) {
+                if (servo instanceof com.qualcomm.robotcore.hardware.PwmControl) {
+                    try { ((com.qualcomm.robotcore.hardware.PwmControl) servo).setPwmDisable(); } catch (Exception ignored) {}
+                }
+            }
+            for (com.qualcomm.robotcore.hardware.CRServo crServo : opMode.hardwareMap.getAll(com.qualcomm.robotcore.hardware.CRServo.class)) {
+                if (crServo instanceof com.qualcomm.robotcore.hardware.PwmControl) {
+                    try { ((com.qualcomm.robotcore.hardware.CRServo) crServo).setPwmDisable(); } catch (Exception ignored) {}
+                }
+            }
+            for (com.qualcomm.robotcore.hardware.ServoController controller : opMode.hardwareMap.getAll(com.qualcomm.robotcore.hardware.ServoController.class)) {
+                try { controller.pwmDisable(); } catch (Exception ignored) {}
+            }
+        }
     }
 }
 ```
+
+- **`CommonTeleOp.java`**: Calls `robot.stop()` inside `@Override public void stop()`.
+- **`CommonAutoOp.java`**: Wraps `runOpMode()` in a `try ... finally { robot.stop(); }` block so `robot.stop()` executes unconditionally when Autonomous finishes or when STOP is pressed on Driver Station!
 
 ---
 

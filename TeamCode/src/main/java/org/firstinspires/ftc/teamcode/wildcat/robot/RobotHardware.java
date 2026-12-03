@@ -89,4 +89,43 @@ public class RobotHardware {
     public Command shooterOpen() { return shooter.openCommand(); }
     public Command shooterClose() { return shooter.closeCommand(); }
     public Command fireShooter() { return shooter.fireCommand(); }
+
+    /**
+     * Releases all motors, CRServos, and position servos across all subsystems when stopping the application.
+     */
+    public void stop() {
+        if (turret != null) turret.stop();
+        if (shooter != null) shooter.stop();
+        if (flowerKicker != null) flowerKicker.stop();
+        if (intake != null) intake.stop();
+
+        // Safely disable PWM on all Servos, CRServos, and ServoControllers in hardwareMap
+        if (opMode != null && opMode.hardwareMap != null) {
+            for (com.qualcomm.robotcore.hardware.Servo servo : opMode.hardwareMap.getAll(com.qualcomm.robotcore.hardware.Servo.class)) {
+                if (servo instanceof com.qualcomm.robotcore.hardware.PwmControl) {
+                    try {
+                        ((com.qualcomm.robotcore.hardware.PwmControl) servo).setPwmDisable();
+                    } catch (Exception ignored) {}
+                }
+            }
+            for (com.qualcomm.robotcore.hardware.CRServo crServo : opMode.hardwareMap.getAll(com.qualcomm.robotcore.hardware.CRServo.class)) {
+                if (crServo instanceof com.qualcomm.robotcore.hardware.PwmControl) {
+                    try {
+                        ((com.qualcomm.robotcore.hardware.PwmControl) crServo).setPwmDisable();
+                    } catch (Exception ignored) {}
+                }
+            }
+            for (com.qualcomm.robotcore.hardware.ServoController controller : opMode.hardwareMap.getAll(com.qualcomm.robotcore.hardware.ServoController.class)) {
+                try {
+                    if (controller instanceof com.qualcomm.robotcore.hardware.ServoControllerEx) {
+                        com.qualcomm.robotcore.hardware.ServoControllerEx controllerEx = (com.qualcomm.robotcore.hardware.ServoControllerEx) controller;
+                        for (int port = 0; port < 6; port++) {
+                            controllerEx.setServoPwmDisable(port);
+                        }
+                    }
+                    controller.pwmDisable();
+                } catch (Exception ignored) {}
+            }
+        }
+    }
 }

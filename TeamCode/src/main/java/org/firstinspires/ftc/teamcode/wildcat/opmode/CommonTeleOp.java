@@ -50,6 +50,7 @@ public abstract class CommonTeleOp extends OpMode {
 
     @Override
     public void stop() {
+        robot.stop();
         // Auto pose is consumed; next TeleOp without a fresh Auto must use a preset
         OpModeStorage.hasAutonomousEndPose = false;
     }

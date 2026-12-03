@@ -13,6 +13,7 @@ import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.DigitalChannel;
 import com.qualcomm.robotcore.hardware.IMU;
+import com.qualcomm.robotcore.hardware.PwmControl;
 import com.qualcomm.robotcore.hardware.Servo;
 import com.qualcomm.robotcore.util.ElapsedTime;
 
@@ -138,6 +139,7 @@ public class Turret {
     private int homingStartPos = 0;
     private int lastHomingPos = 0;
     private double lastHomingTime = 0.0;
+    private double homingStartTime = -1.0;
 
     public Turret(OpMode opMode) {
         this.opMode = opMode;
@@ -196,19 +198,31 @@ public class Turret {
         }
 
         double now = timer.seconds();
+
+        // Initialize homing start timers on first loop pass
+        if (homingStartTime < 0.0) {
+            homingStartTime = now;
+            lastHomingTime = now;
+            lastHomingPos = revEncoder.getCurrentPosition();
+            homingStartPos = lastHomingPos;
+        }
+
         if (now - lastHomingTime > 0.15) {
             int currentPos = revEncoder.getCurrentPosition();
             int deltaPos = Math.abs(currentPos - lastHomingPos);
 
-            // Stall detection: If encoder moved less than 5 ticks over 0.15s, hit physical end stop -> REVERSE!
-            if (lastHomingTime > 0.0 && deltaPos < 5) {
-                homingDirection = -homingDirection; // Reverse direction immediately on hard stop stall
+            // Stall detection: Enable only after 0.5s acceleration grace period in the active direction
+            if (now - homingStartTime > 0.5 && deltaPos < 5) {
+                homingDirection = -homingDirection; // Reverse direction on true mechanical hard stop
+                homingStartTime = now;              // Reset acceleration grace period for new direction
             } else {
                 int travelFromStart = currentPos - homingStartPos;
                 if (homingDirection == 1 && travelFromStart >= HALF_TURN_TICKS) {
                     homingDirection = -1;
+                    homingStartTime = now;
                 } else if (homingDirection == -1 && travelFromStart <= -FULL_TURN_TICKS) {
                     homingDirection = 1;
+                    homingStartTime = now;
                 }
             }
 
@@ -666,5 +680,18 @@ public class Turret {
 
     public void setAutoAlignEnabled(boolean enabled) {
         this.autoAlignEnabled = enabled;
+    }
+
+    /**
+     * Releases turret servo when stopping the application (disables PWM signal so servo unpowers completely).
+     */
+    public void stop() {
+        if (this.turretServo != null) {
+            this.turretServo.setPower(0.0);
+            this.turretServo.setPwmDisable();
+        }
+        if (this.goBildaRgbServo instanceof PwmControl) {
+            ((PwmControl) this.goBildaRgbServo).setPwmDisable();
+        }
     }
 }
