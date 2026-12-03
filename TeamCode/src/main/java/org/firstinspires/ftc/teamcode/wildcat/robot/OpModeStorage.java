@@ -16,6 +16,8 @@ public class OpModeStorage {
         AUTO_END_POSE,
         RED_AUDIENCE,
         BLUE_AUDIENCE,
+        RED_BACK,
+        BLUE_BACK,
         FIELD_CENTER
     }
 
@@ -26,25 +28,27 @@ public class OpModeStorage {
     public static Alliance alliance = Alliance.RED;
     public static StartPosition startPosition = StartPosition.RED_AUDIENCE;
 
-    // Red audience-side start: robot center at (48, 8), front facing +Y (away from audience wall).
-    // Blue is mirrored across X = 72 -> (96, 8).
-    public static double RED_AUDIENCE_X = 48.0;
-    public static double RED_AUDIENCE_Y = 8.0;
-    public static double RED_AUDIENCE_HEADING_DEG = 90.0;
-
     public static Pose getStartPose(StartPosition position) {
-        Pose redAudience = new Pose(RED_AUDIENCE_X, RED_AUDIENCE_Y, Math.toRadians(RED_AUDIENCE_HEADING_DEG));
+        Pose redAudience = new Pose(60.0, 8.0, Math.toRadians(90.0));
         switch (position) {
             case AUTO_END_POSE:
+                // Retain alliance set by Autonomous
                 return autonomousEndPose;
             case RED_AUDIENCE:
-                return redAudience;
+                alliance = Alliance.RED;
+                return redAudience; // (60, 8, 90 deg - facing +Y)
+            case RED_BACK:
+                alliance = Alliance.RED;
+                return new Pose(redAudience.x(), 144.0 - redAudience.y(), Math.toRadians(-90.0)); // (60, 136, -90 deg - facing -Y)
             case BLUE_AUDIENCE:
-                double h = Math.PI - redAudience.heading();
-                return new Pose(144.0 - redAudience.x(), redAudience.y(), Math.atan2(Math.sin(h), Math.cos(h)));
+                alliance = Alliance.BLUE;
+                return new Pose(144.0 - redAudience.x(), redAudience.y(), redAudience.heading()); // (84, 8, 90 deg - facing +Y)
+            case BLUE_BACK:
+                alliance = Alliance.BLUE;
+                return new Pose(144.0 - redAudience.x(), 144.0 - redAudience.y(), Math.toRadians(-90.0)); // (84, 136, -90 deg - facing -Y)
             case FIELD_CENTER:
             default:
-                return new Pose(72.0, 72.0, Math.toRadians(90.0)); // handy for turret testing
+                return new Pose(72.0, 72.0, Math.toRadians(90.0)); // (72, 72, 90 deg)
         }
     }
 }

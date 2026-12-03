@@ -3,6 +3,9 @@ package org.firstinspires.ftc.teamcode.wildcat.robot;
 import android.graphics.Color;
 
 import com.bylazar.configurables.annotations.Configurable;
+import com.pedropathing.ivy.Command;
+import com.pedropathing.ivy.commands.Commands;
+import com.pedropathing.ivy.groups.Groups;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
@@ -50,6 +53,9 @@ public class Shooter {
     public static double KD = 0.00005;
     public static double MAX_INTEGRAL = 0.2;
 
+    public static double SHOOTER_SERVO_CLOSE_POS = 0.3;
+    public static double SHOOTER_SERVO_OPEN_POS = 0.0;
+
     private final OpMode opMode;
     private final DcMotorEx shooterMotor;
     private final ServoImplEx shooterServo;
@@ -61,7 +67,7 @@ public class Shooter {
 
     private double manualSpeed = 0.0; // Default OFF (0 RPM) on startup
     private double targetSpeed = MIN_SPEED;
-    private boolean autoSpeedEnabled = false;
+    private boolean autoSpeedEnabled = true;
     private BallType detectedBallType = BallType.UNKNOWN;
 
     private double currentDistanceInches = 0.0;
@@ -73,6 +79,7 @@ public class Shooter {
     private double motorPower = 0.0;
     private double smoothedVelocity = 0.0; // display only: averages out the ~20 ticks/s encoder quantization
 
+    private double shooterServoPos = SHOOTER_SERVO_CLOSE_POS;
     public Shooter(OpMode opMode) {
         this.opMode = opMode;
         this.elapsedTime = new ElapsedTime();
@@ -93,6 +100,36 @@ public class Shooter {
     public void setTargetDistance(double distanceInches, boolean hasTarget) {
         this.currentDistanceInches = distanceInches;
         this.hasTarget = hasTarget;
+    }
+
+    public void close() {
+        shooterServoPos = SHOOTER_SERVO_CLOSE_POS;
+    }
+
+    public void open() {
+        shooterServoPos = SHOOTER_SERVO_OPEN_POS;
+    }
+
+    /**
+     * Calculates the desired target flywheel speed based on mode (AUTO vs MANUAL), distance, and detected ball color.
+     */
+    public double getDesiredTargetSpeed() {
+        if (autoSpeedEnabled && hasTarget && currentDistanceInches > 0) {
+            return calculateAutoSpeed(currentDistanceInches, detectedBallType);
+        } else {
+            return manualSpeed;
+        }
+    }
+
+    /**
+     * Called during FTC OpMode init_loop() to monitor pre-match speed & distance without powering the motor (FTC Rules Compliance).
+     */
+    public void initLoop() {
+        detectedBallType = detectBallType();
+        targetSpeed = getDesiredTargetSpeed();
+        this.shooterMotor.setPower(0.0); // Motor MUST remain still during INIT phase per FTC Rules <GS03>
+        this.opMode.telemetry.addData("Pre-Match Target RPM", "%.0f RPM (Dist: %.1f in)",
+                (targetSpeed / MOTOR_TICKS_PER_REV) * 60.0, currentDistanceInches);
     }
 
     public void loop() {
@@ -122,20 +159,17 @@ public class Shooter {
 
         // Indexer Servo position control (Gamepad2 A = Feed/Fire, B = Reset)
         if (this.opMode.gamepad2.a) {
-            this.shooterServo.setPosition(0.0);
+            open();
         } else {
-            this.shooterServo.setPosition(0.3);
+            close();
         }
+        this.shooterServo.setPosition(shooterServoPos);
 
         // Detect ball type using Color Sensor
         detectedBallType = detectBallType();
 
-        // Compute target speed based on mode
-        if (autoSpeedEnabled && hasTarget && currentDistanceInches > 0) {
-            targetSpeed = calculateAutoSpeed(currentDistanceInches, detectedBallType);
-        } else {
-            targetSpeed = manualSpeed;
-        }
+        // Compute desired target speed based on mode
+        targetSpeed = getDesiredTargetSpeed();
 
         // Custom Velocity PIDF Control loop
         double currentTime = pidTimer.seconds();
@@ -239,8 +273,37 @@ public class Shooter {
         return ys[n - 1];
     }
 
+    /**
+     * Returns true if the shooter motor is active (targetSpeed > 0) and its velocity is within VELOCITY_TOLERANCE of target speed.
+     */
     public boolean isSpeedReady() {
-        return Math.abs(this.shooterMotor.getVelocity() - targetSpeed) < VELOCITY_TOLERANCE;
+        return isAtSpeed(VELOCITY_TOLERANCE);
+    }
+
+    /**
+     * Returns true if the shooter motor is active (targetSpeed > 0) and actual velocity is within toleranceTicksPerSec of target.
+     */
+    public boolean isAtSpeed(double toleranceTicksPerSec) {
+        if (targetSpeed <= 0.0) {
+            return false; // Not ready if shooter is turned off / idle
+        }
+        return Math.abs(this.shooterMotor.getVelocity() - targetSpeed) <= toleranceTicksPerSec;
+    }
+
+    /**
+     * Returns true if the shooter motor is active and actual RPM is within toleranceRPM of target RPM.
+     */
+    public boolean isAtSpeedRPM(double toleranceRPM) {
+        double toleranceTicksPerSec = (toleranceRPM / 60.0) * MOTOR_TICKS_PER_REV;
+        return isAtSpeed(toleranceTicksPerSec);
+    }
+
+    /**
+     * Returns current velocity error in RPM (Actual RPM - Target RPM).
+     */
+    public double getVelocityErrorRPM() {
+        double errorTicksPerSec = this.shooterMotor.getVelocity() - targetSpeed;
+        return (errorTicksPerSec / MOTOR_TICKS_PER_REV) * 60.0;
     }
 
     public BallType getDetectedBallType() {
@@ -257,5 +320,22 @@ public class Shooter {
 
     public void setAutoSpeedEnabled(boolean enabled) {
         this.autoSpeedEnabled = enabled;
+    }
+
+    public Command openCommand() {
+        return Commands.instant(this::open);
+    }
+
+    public Command closeCommand() {
+        return Commands.instant(this::close);
+    }
+
+    public Command fireCommand() {
+        return Groups.sequential(
+                Commands.waitUntil(this::isSpeedReady),
+                Commands.instant(this::open),
+                Commands.waitMs(1500),
+                Commands.instant(this::close)
+        );
     }
 }
