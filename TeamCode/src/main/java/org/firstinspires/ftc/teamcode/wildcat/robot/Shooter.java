@@ -322,6 +322,18 @@ public class Shooter {
         this.autoSpeedEnabled = enabled;
     }
 
+    /**
+     * Releases shooter flywheel motor and indexer servo when stopping the application.
+     */
+    public void stop() {
+        if (this.shooterMotor != null) {
+            this.shooterMotor.setPower(0.0);
+        }
+        if (this.shooterServo != null) {
+            this.shooterServo.setPwmDisable();
+        }
+    }
+
     public Command openCommand() {
         return Commands.instant(this::open);
     }

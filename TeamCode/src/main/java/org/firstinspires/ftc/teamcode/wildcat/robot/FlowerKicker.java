@@ -8,7 +8,7 @@ import com.qualcomm.robotcore.util.ElapsedTime;
 
 public class FlowerKicker {
 
-    private static final double MIN_POS = 0.3;
+    private static final double MIN_POS = 0.1;
     private static final double MAX_POS = 0.7;
 
     private final OpMode opMode;
@@ -56,5 +56,17 @@ public class FlowerKicker {
 
     public Command downCommand() {
         return Commands.instant(this::down);
+    }
+
+    /**
+     * Releases flower kicker servos when stopping the application (disables PWM signal so servos unpower completely).
+     */
+    public void stop() {
+        if (this.leftServo != null) {
+            this.leftServo.setPwmDisable();
+        }
+        if (this.rightServo != null) {
+            this.rightServo.setPwmDisable();
+        }
     }
 }

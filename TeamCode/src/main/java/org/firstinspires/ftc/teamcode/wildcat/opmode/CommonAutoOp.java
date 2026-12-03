@@ -39,6 +39,13 @@ public abstract class CommonAutoOp extends LinearOpMode {
     public Command fireShooter() { return robot.fireShooter(); }
 
     /**
+     * Returns the active start pose selected during init_loop().
+     */
+    public Pose getStartPose() {
+        return startPose != null ? startPose : robot.startPose;
+    }
+
+    /**
      * Follows a Pedro Pathing path using the initialized follower instance.
      */
     public Command follow(Path path) {
@@ -51,52 +58,58 @@ public abstract class CommonAutoOp extends LinearOpMode {
 
     @Override
     public void runOpMode() {
-        Scheduler.reset();
-        robot = new RobotHardware(this);
-        follower = robot.follower;
-        intake = robot.intake;
-        shooter = robot.shooter;
-        turret = robot.turret;
-        flowerKicker = robot.flowerKicker;
+        try {
+            Scheduler.reset();
+            robot = new RobotHardware(this);
+            follower = robot.follower;
+            intake = robot.intake;
+            shooter = robot.shooter;
+            turret = robot.turret;
+            flowerKicker = robot.flowerKicker;
 
-        robot.initSetup();
+            robot.initSetup();
 
-        // Run init_loop while waiting in INIT phase
-        while (!isStarted() && !isStopRequested()) {
-            robot.initLoop();
-            startPose = robot.startPose;
-            telemetry.update();
-        }
-
-        if (isStopRequested()) return;
-
-        follower.setPose(robot.startPose);
-        follower.update();
-
-        schedule(autoRoutine());
-
-        while (opModeIsActive()) {
-            follower.update();
-            Scheduler.execute();
-
-            // Hand the final pose to TeleOp so the turret knows where the robot is
-            OpModeStorage.autonomousEndPose = follower.pose();
-            OpModeStorage.hasAutonomousEndPose = true;
-
-            robot.updateSubsystems();
-
-            // Telemetry streamed to Driver Station and Panels Dashboard
-            telemetry.addData("Status", "Autonomous Running");
-            robot.updateTelemetry();
-
-            if (follower.currentPath() != null) {
-                telemetry.addData("Path Distance Remaining", follower.distanceToEndpoint());
-                telemetry.addData("Path Index", follower.pathIndex());
-            } else {
-                telemetry.addData("Path State", "Path Completed or Null");
+            // Run init_loop while waiting in INIT phase
+            while (!isStarted() && !isStopRequested()) {
+                robot.initLoop();
+                startPose = robot.startPose;
+                telemetry.update();
             }
 
-            telemetry.update();
+            if (isStopRequested()) return;
+
+            follower.setPose(robot.startPose);
+            follower.update();
+
+            schedule(autoRoutine());
+
+            while (opModeIsActive()) {
+                follower.update();
+                Scheduler.execute();
+
+                // Hand the final pose to TeleOp so the turret knows where the robot is
+                OpModeStorage.autonomousEndPose = follower.pose();
+                OpModeStorage.hasAutonomousEndPose = true;
+
+                robot.updateSubsystems();
+
+                // Telemetry streamed to Driver Station and Panels Dashboard
+                telemetry.addData("Status", "Autonomous Running");
+                robot.updateTelemetry();
+
+                if (follower.currentPath() != null) {
+                    telemetry.addData("Path Distance Remaining", follower.distanceToEndpoint());
+                    telemetry.addData("Path Index", follower.pathIndex());
+                } else {
+                    telemetry.addData("Path State", "Path Completed or Null");
+                }
+
+                telemetry.update();
+            }
+        } finally {
+            if (robot != null) {
+                robot.stop();
+            }
         }
     }
 }
