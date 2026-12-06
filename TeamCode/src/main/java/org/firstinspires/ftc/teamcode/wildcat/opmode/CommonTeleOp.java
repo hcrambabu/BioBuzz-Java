@@ -34,6 +34,7 @@ public abstract class CommonTeleOp extends OpMode {
     @Override
     public void init_loop() {
         robot.initLoop();
+        checkServoReleaseButton();
     }
 
     @Override
@@ -46,6 +47,7 @@ public abstract class CommonTeleOp extends OpMode {
     public void loop() {
         robot.updateSubsystems();
         robot.updateTelemetry();
+        checkServoReleaseButton();
     }
 
     @Override
@@ -53,5 +55,12 @@ public abstract class CommonTeleOp extends OpMode {
         robot.stop();
         // Auto pose is consumed; next TeleOp without a fresh Auto must use a preset
         OpModeStorage.hasAutonomousEndPose = false;
+    }
+
+    private void checkServoReleaseButton() {
+        if ((gamepad1 != null && gamepad1.back) || (gamepad2 != null && gamepad2.back)) {
+            robot.releaseAllServos();
+            telemetry.addData("Servos", "RELEASED BY DRIVER (Back Button)");
+        }
     }
 }

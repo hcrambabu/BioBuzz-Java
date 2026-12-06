@@ -24,8 +24,10 @@ public class RedAutonFlowerRoutine {
     // Autonomous routine
     public Command autoRoutine() {
         return sequential(
-                waitMs(2000), // Waits 2 seconds before starting path 1
-                autoOp.follow(path1())
+                autoOp.intakeStart(),
+                waitMs(500),
+                autoOp.fireShooter(), // Shoot all 4 pre-loaded balls into Hive
+                autoOp.follow(path1()) // Drive to path1End
         );
     }
 

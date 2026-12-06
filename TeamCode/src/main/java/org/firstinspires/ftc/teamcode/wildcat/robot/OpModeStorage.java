@@ -16,7 +16,9 @@ public class OpModeStorage {
         AUTO_END_POSE,
         RED_AUDIENCE,
         BLUE_AUDIENCE,
+        BLUE_AUDIENCE_FLOWER,
         RED_BACK,
+        RED_BACK_FLOWER,
         BLUE_BACK,
         FIELD_CENTER
     }
@@ -30,6 +32,10 @@ public class OpModeStorage {
 
     public static Pose getStartPose(StartPosition position) {
         Pose redAudience = new Pose(60.0, 8.0, Math.toRadians(90.0));
+        Pose blueAudience = new Pose(144.0 - redAudience.x(), redAudience.y(), redAudience.heading()); // (84, 8, 90 deg)
+        Pose redBack = new Pose(redAudience.x(), 144.0 - redAudience.y(), Math.toRadians(-90.0)); // (60, 136, -90 deg)
+        Pose blueBack = new Pose(144.0 - redAudience.x(), 144.0 - redAudience.y(), Math.toRadians(-90.0)); // (84, 136, -90 deg)
+
         switch (position) {
             case AUTO_END_POSE:
                 // Retain alliance set by Autonomous
@@ -38,14 +44,16 @@ public class OpModeStorage {
                 alliance = Alliance.RED;
                 return redAudience; // (60, 8, 90 deg - facing +Y)
             case RED_BACK:
+            case RED_BACK_FLOWER:
                 alliance = Alliance.RED;
-                return new Pose(redAudience.x(), 144.0 - redAudience.y(), Math.toRadians(-90.0)); // (60, 136, -90 deg - facing -Y)
+                return redBack; // (60, 136, -90 deg - facing -Y)
             case BLUE_AUDIENCE:
+            case BLUE_AUDIENCE_FLOWER:
                 alliance = Alliance.BLUE;
-                return new Pose(144.0 - redAudience.x(), redAudience.y(), redAudience.heading()); // (84, 8, 90 deg - facing +Y)
+                return blueAudience; // (84, 8, 90 deg - facing +Y)
             case BLUE_BACK:
                 alliance = Alliance.BLUE;
-                return new Pose(144.0 - redAudience.x(), 144.0 - redAudience.y(), Math.toRadians(-90.0)); // (84, 136, -90 deg - facing -Y)
+                return blueBack; // (84, 136, -90 deg - facing -Y)
             case FIELD_CENTER:
             default:
                 return new Pose(72.0, 72.0, Math.toRadians(90.0)); // (72, 72, 90 deg)

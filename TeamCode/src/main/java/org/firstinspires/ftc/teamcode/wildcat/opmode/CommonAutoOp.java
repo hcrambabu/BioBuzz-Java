@@ -5,6 +5,8 @@ import static com.pedropathing.ivy.Scheduler.schedule;
 import com.pedropathing.follower.Follower;
 import com.pedropathing.ivy.Command;
 import com.pedropathing.ivy.Scheduler;
+import com.pedropathing.ivy.commands.Commands;
+import com.pedropathing.ivy.groups.Groups;
 import com.pedropathing.ivy.pedro.PedroCommands;
 import com.pedropathing.math.Pose;
 import com.pedropathing.paths.Path;
@@ -37,6 +39,15 @@ public abstract class CommonAutoOp extends LinearOpMode {
     public Command shooterOpen() { return robot.shooterOpen(); }
     public Command shooterClose() { return robot.shooterClose(); }
     public Command fireShooter() { return robot.fireShooter(); }
+    public Command waitUntilTurretAligned(long timeoutMs) { return robot.waitUntilTurretAligned(timeoutMs); }
+    public Command waitUntilTurretAligned() { return waitUntilTurretAligned(800); }
+
+    /**
+     * Returns true if Limelight detects that the Hive AprilTags have dropped (Hive has tripped).
+     */
+    public boolean isHiveTripped() {
+        return robot.turret.isHiveTripped();
+    }
 
     /**
      * Returns the active start pose selected during init_loop().
@@ -45,15 +56,27 @@ public abstract class CommonAutoOp extends LinearOpMode {
         return startPose != null ? startPose : robot.startPose;
     }
 
+    public static double DEFAULT_PATH_TIMEOUT_MS = 2500.0; // 2.5 second max timeout for path execution (prevents endpoint hanging)
+
     /**
-     * Follows a Pedro Pathing path using the initialized follower instance.
+     * Follows a Pedro Pathing path with a default 5.0-second safety deadline timeout.
      */
     public Command follow(Path path) {
-        return PedroCommands.follow(follower, path);
+        return follow(path, DEFAULT_PATH_TIMEOUT_MS);
+    }
+
+    /**
+     * Follows a Pedro Pathing path. Finishes instantly when the path completes, or times out after timeoutMs if stuck.
+     */
+    public Command follow(Path path, double timeoutMs) {
+        return Groups.race(
+                PedroCommands.follow(follower, path),
+                Commands.waitMs(timeoutMs)
+        );
     }
 
     public Command follow(Follower follower, Path path) {
-        return PedroCommands.follow(follower != null ? follower : this.follower, path);
+        return follow(path, DEFAULT_PATH_TIMEOUT_MS);
     }
 
     @Override

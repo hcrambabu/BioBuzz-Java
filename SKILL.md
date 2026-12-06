@@ -1,6 +1,6 @@
 ---
 name: ftc-biobuzz-wildcat
-description: Project skill for FTC 2026-2027 BioBuzz WildCat codebase. Contains hardware mappings, control architecture, vision targeting algorithms (Limelight 3A AprilTag 36h11), 4-cluster center offsets, Pedro Pathing pose localization, goBILDA 5203 flywheel velocity PIDF control, piecewise-linear interpolation distance tables, color sensor ball classification (Pollen vs Nectar), magnetic switch zeroing homing, StartPosition presets, strategy-pattern autonomous routines, global ServoController pwmDisable on stop, and team contribution guidelines.
+description: Project skill for FTC 2026-2027 BioBuzz WildCat codebase. Contains hardware mappings, control architecture, vision targeting algorithms (Limelight 3A AprilTag 36h11), 4-cluster center offsets, Pedro Pathing pose localization, goBILDA 5203 flywheel velocity PIDF control, piecewise-linear interpolation distance tables, color sensor ball classification (Pollen vs Nectar), magnetic switch zeroing homing, StartPosition presets, strategy-pattern autonomous routines, delayed kicker lifting on park, and team contribution guidelines.
 license: WildCat FTC 2026-2027
 metadata:
   author: WildCat Robotics Team
@@ -15,9 +15,7 @@ metadata:
   - pidf
   - pedro-pathing
   - gobilda
-  - ivy-commands
-  - pwm-disable
-  - servo-release
+  - delayed-kicker-up
 ---
 
 # FTC 2026-2027 BioBuzz WildCat Project Skill & Engineering Standards
@@ -28,44 +26,22 @@ The **WildCat BioBuzz Codebase** controls an FTC robot equipped with a 360° Vis
 
 ---
 
-## 2. Guaranteed Servo Disabling & Subsystem Release on Stop (`pwmDisable`)
+## 2. Delayed Kicker Lifting During Parking (`parallel(follow(parkPath), sequential(waitMs(400), flowerKickerUp))`)
 
-Whenever an OpMode stops (Autonomous or TeleOp), all motors and servos are guaranteed to be unpowered and released by iterating through all `Servo`, `CRServo`, and `ServoController` instances in `hardwareMap`:
+In `BlueAudienceFlowerRoutine` and `RedBackFlowerRoutine`, lifting the Flower Kicker is delayed by **400 ms** after driving away from the Flower structure:
 
 ```java
-public class RobotHardware {
-
-    /**
-     * Releases all motors, CRServos, and position servos across all subsystems when stopping the application.
-     */
-    public void stop() {
-        if (turret != null) turret.stop();
-        if (shooter != null) shooter.stop();
-        if (flowerKicker != null) flowerKicker.stop();
-        if (intake != null) intake.stop();
-
-        // Safely disable PWM on all Servos, CRServos, and ServoControllers in hardwareMap
-        if (opMode != null && opMode.hardwareMap != null) {
-            for (com.qualcomm.robotcore.hardware.Servo servo : opMode.hardwareMap.getAll(com.qualcomm.robotcore.hardware.Servo.class)) {
-                if (servo instanceof com.qualcomm.robotcore.hardware.PwmControl) {
-                    try { ((com.qualcomm.robotcore.hardware.PwmControl) servo).setPwmDisable(); } catch (Exception ignored) {}
-                }
-            }
-            for (com.qualcomm.robotcore.hardware.CRServo crServo : opMode.hardwareMap.getAll(com.qualcomm.robotcore.hardware.CRServo.class)) {
-                if (crServo instanceof com.qualcomm.robotcore.hardware.PwmControl) {
-                    try { ((com.qualcomm.robotcore.hardware.CRServo) crServo).setPwmDisable(); } catch (Exception ignored) {}
-                }
-            }
-            for (com.qualcomm.robotcore.hardware.ServoController controller : opMode.hardwareMap.getAll(com.qualcomm.robotcore.hardware.ServoController.class)) {
-                try { controller.pwmDisable(); } catch (Exception ignored) {}
-            }
-        }
-    }
-}
+// Drive away to park first, lifting kicker 400ms after backing out
+parallel(
+        autoOp.follow(path4()), // or path5()
+        sequential(
+                waitMs(400),    // 400ms delay while chassis moves out of Flower structure
+                autoOp.flowerKickerUp()
+        )
+)
 ```
 
-- **`CommonTeleOp.java`**: Calls `robot.stop()` inside `@Override public void stop()`.
-- **`CommonAutoOp.java`**: Wraps `runOpMode()` in a `try ... finally { robot.stop(); }` block so `robot.stop()` executes unconditionally when Autonomous finishes or when STOP is pressed on Driver Station!
+- **Physical Advantage**: Gives the robot chassis $400\text{ ms}$ to back out of the physical Flower structure before lifting the Flower Kicker arm, completely eliminating mechanical snagging or getting caught on the Flower structure.
 
 ---
 
@@ -81,13 +57,13 @@ All hardware device names in `hardwareMap` MUST strictly follow these standard i
 | **Control Hub IMU** | `IMU` | `"imu"` | Orientation: Logo facing LEFT, USB facing BACKWARD |
 | **Magnetic Homing Switch** | `DigitalChannel` | `"magnetic"` | Active LOW (`!getState()`) at straight-forward 0° position |
 | **RGB Indicator Light** | `Servo` | `"rgb-light"` | goBILDA PWM RGB Light (3108-0001-0001) on servo port |
-| **Shooter Flywheel Motor** | `DcMotorEx` | `"shooter"` | goBILDA 5203 Series 1:1 Yellow Jacket Motor (6000 RPM) |
-| **Shooter Indexer Servo** | `ServoImplEx` | `"shooter-servo"`| Servo indexing balls into flywheel (0.0 = Feed, 0.3 = Rest) |
+| **Shooter Flywheel Motor** | `DcMotorEx` | `"shooter"` | goBILDA 5203 Series 1:1 Motor (6000 RPM) with 460g steel mass |
+| **Shooter Indexer Servo** | `ServoImplEx` | `"shooter-servo"`| Servo indexing balls into flywheel (0.0 = Feed, 0.4 = Rest) |
 | **Ball Color Sensor** | `NormalizedColorSensor` | `"color"` | REV Color Sensor reading HSV values |
 | **Left Intake Motor** | `DcMotorEx` | `"left-intake"` | Reversed direction, controlled by Gamepad 2 Left Stick Y in TeleOp |
-| **Right Intake Motor** | `DcMotorEx` | `"right-intake"`| Full power 1.0 in TeleOp |
+| **Right Intake Motor** | `DcMotorEx` | `"right-intake"`| goBILDA 5.2:1 (1150 RPM) motor, velocity-controlled to 460 RPM |
 | **Left Flower Servo** | `ServoImplEx` | `"left-flower"` | Controlled by Gamepad 1 Bumpers |
-| **Right Flower Servo** | `ServoImplEx` | `"right-flower"`| Controlled by Gamepad 1 Bumpers |
+| **Right Flower Servo** | `Right Flower Servo` | `"right-flower"`| Controlled by Gamepad 1 Bumpers |
 
 ---
 

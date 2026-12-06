@@ -105,16 +105,18 @@ $$\Delta \theta = \text{toDegrees}\left(\arctan\left(\frac{x_{\text{offset}}}{\t
 - Speed curve = measured lookup tables `POLLEN_DISTANCES/POLLEN_SPEEDS`, `NECTAR_DISTANCES/NECTAR_SPEEDS` (sorted by distance), piecewise-linear interpolation, clamped at the ends. Defaults are the old 2-point linear curve until calibrated.
 - Shot distance = Pedro odometry distance robot→Hive center (`Turret.USE_ODOMETRY_DISTANCE = true`), else Limelight `ty` distance. Calibration data MUST be collected with the same distance source.
 
-### C. Flywheel Velocity PIDF Control
-Operates in `RUN_WITHOUT_ENCODER` using software Feedforward + PID:
+### C. Flywheel Velocity PIDF Control & Servo Lever Gating
+Operates in `RUN_WITHOUT_ENCODER` using battery-voltage-compensated (`12.0 / V_batt`) software Feedforward + asymmetric PID with iZone anti-windup:
 
-$$\text{Power} = kF \cdot V_{\text{target}} + kP \cdot e + kI \cdot \int e\,dt + kD \cdot \frac{de}{dt}$$
+$$\text{Power} = \text{clamp}_{[0,1]}\!\left(\frac{12.0}{V_{\text{batt}}}\left(kS + kF \cdot V_{\text{target}} + kP_{\text{active}} \cdot e + kI \cdot \int_{\text{iZone}} e\,dt\right)\right)$$
 
-- `kF = 1.0 / 2800.0` ($\approx 0.0003571$)
-- `kP = 0.0015`
-- `kI = 0.0001`
-- `kD = 0.00005`
-- `MAX_INTEGRAL = 0.2`
+- `KS = 0.03`, `KF = 1.0 / 2800.0` ($\approx 0.0003571$)
+- `KP = 0.0014`, `KP_RECOVERY = 0.0024` (when $e > 0$)
+- `KI = 0.0004`, `I_ZONE = 120.0`, `MAX_INTEGRAL = 0.10`
+- `KD = 0.0` (eliminates 28 CPR / 20 ticks/s quantization spikes)
+- Ready window: `LOWER_VELOCITY_TOLERANCE = 35.0`, `UPPER_VELOCITY_TOLERANCE = 40.0`, settled `50 ms` on filtered velocity (`VELOCITY_FILTER_ALPHA = 0.35`).
+- Servo lever (`shooter-servo`): speed-gated pulse-and-recover (`INDEXER_PULSE_MS = 180 ms` open at `0.0`, `INDEXER_CLOSE_SETTLE_MS = 220 ms` closed at `0.4` + flywheel recovery). TeleOp G2 `A` = gated fire, G2 `B` = emergency manual force-open. Autonomous `fireCommand()` shoots `AUTO_SHOT_COUNT = 4` gated pulses (each bounded by `1500 ms` deadline).
+- Right intake feed (`InTake.java`): `RIGHT_POWER = 0.45` (`517.5 RPM`, `~1251.5 ticks/s`) under `RUN_USING_ENCODER` for battery-independent feed speed.
 
 ---
 

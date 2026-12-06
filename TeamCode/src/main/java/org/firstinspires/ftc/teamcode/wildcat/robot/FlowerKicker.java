@@ -2,6 +2,7 @@ package org.firstinspires.ftc.teamcode.wildcat.robot;
 
 import com.pedropathing.ivy.Command;
 import com.pedropathing.ivy.commands.Commands;
+import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.hardware.ServoImplEx;
 import com.qualcomm.robotcore.util.ElapsedTime;
@@ -17,16 +18,18 @@ public class FlowerKicker {
 
     private final ElapsedTime elapsedTime;
     private double position = MAX_POS;
+    private final boolean isAuto;
 
     public FlowerKicker(OpMode opMode) {
         this.opMode = opMode;
+        this.isAuto = this.opMode.getClass().isAnnotationPresent(Autonomous.class);
         this.elapsedTime = new ElapsedTime();
         this.leftServo = this.opMode.hardwareMap.get(ServoImplEx.class, "left-flower");
         this.rightServo = this.opMode.hardwareMap.get(ServoImplEx.class, "right-flower");
     }
 
     public void loop() {
-        if (elapsedTime.seconds() > 0.3) {
+        if (!isAuto && elapsedTime.seconds() > 0.3 && this.opMode.gamepad1 != null) {
             elapsedTime.reset();
             // Gamepad1 bumpers (Gamepad2 bumpers are used for shooter speed)
             if (this.opMode.gamepad1.right_bumper) {

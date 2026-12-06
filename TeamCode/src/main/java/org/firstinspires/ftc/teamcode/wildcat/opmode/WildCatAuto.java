@@ -6,10 +6,11 @@ import static com.pedropathing.ivy.groups.Groups.sequential;
 import com.pedropathing.ivy.Command;
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 
+import org.firstinspires.ftc.teamcode.wildcat.opmode.routines.BlueAudienceFlowerRoutine;
 import org.firstinspires.ftc.teamcode.wildcat.opmode.routines.BlueAutonFlowerRoutine;
 import org.firstinspires.ftc.teamcode.wildcat.opmode.routines.BlueAutonHiveRoutine;
-import org.firstinspires.ftc.teamcode.wildcat.opmode.routines.RedAutonFlowerRoutine;
 import org.firstinspires.ftc.teamcode.wildcat.opmode.routines.RedAutonHiveRoutine;
+import org.firstinspires.ftc.teamcode.wildcat.opmode.routines.RedBackFlowerRoutine;
 import org.firstinspires.ftc.teamcode.wildcat.robot.OpModeStorage;
 
 /**
@@ -25,12 +26,16 @@ public class WildCatAuto extends CommonAutoOp {
         switch (OpModeStorage.startPosition) {
             case BLUE_BACK:
                 return new BlueAutonHiveRoutine(this).autoRoutine();
+            case BLUE_AUDIENCE_FLOWER:
+                return new BlueAudienceFlowerRoutine(this).autoRoutine();
             case BLUE_AUDIENCE:
                 return new BlueAutonFlowerRoutine(this).autoRoutine();
             case RED_AUDIENCE:
                 return new RedAutonHiveRoutine(this).autoRoutine();
             case RED_BACK:
-                return new RedAutonFlowerRoutine(this).autoRoutine();
+                return new RedAutonHiveRoutine(this).autoRoutine();
+            case RED_BACK_FLOWER:
+                return new RedBackFlowerRoutine(this).autoRoutine();
             case FIELD_CENTER:
             case AUTO_END_POSE:
             default:
