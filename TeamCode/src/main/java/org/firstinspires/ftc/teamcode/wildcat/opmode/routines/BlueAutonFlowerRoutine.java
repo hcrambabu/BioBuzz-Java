@@ -16,7 +16,7 @@ public class BlueAutonFlowerRoutine {
     private final CommonAutoOp autoOp;
     private final PoseFactory poseFactory = PoseFactory.degrees();
 
-    private final Pose point1 = poseFactory.of(133.0298, 26.7675, 0);
+    private final Pose point1 = poseFactory.of(128, 24, 0);
     private final Pose point1Control1 = poseFactory.of(75.2488, 31.8426, 0);
 
     public BlueAutonFlowerRoutine(CommonAutoOp autoOp) {
@@ -25,8 +25,10 @@ public class BlueAutonFlowerRoutine {
 
     public Command autoRoutine() {
         return sequential(
-                waitMs(1500),
-                autoOp.follow(path1())
+                autoOp.intakeStart(),
+                waitMs(500),
+                autoOp.fireShooter(), // Shoot all 4 pre-loaded balls into Hive
+                autoOp.follow(path1()) // Drive to point1
         );
     }
 

@@ -1,5 +1,6 @@
 package org.firstinspires.ftc.teamcode.wildcat.opmode.routines;
 
+import static com.pedropathing.ivy.commands.Commands.conditional;
 import static com.pedropathing.ivy.commands.Commands.waitMs;
 import static com.pedropathing.ivy.groups.Groups.parallel;
 import static com.pedropathing.ivy.groups.Groups.sequential;
@@ -17,13 +18,13 @@ public class BlueAutonHiveRoutine {
     private final CommonAutoOp autoOp;
     private final PoseFactory poseFactory = PoseFactory.degrees();
 
-    private final Pose point1 = poseFactory.of(120, 96, 0);
-    private final Pose point2 = poseFactory.of(132, 96, 0);
-    private final Pose point3 = poseFactory.of(124, 96, 0);
-    private final Pose point4 = poseFactory.of(84, 12, 90);
+    private final Pose point1 = poseFactory.of(120, 90, 0);
+    private final Pose point2 = poseFactory.of(132, 90, 0);
+    private final Pose point3 = poseFactory.of(124, 90, 0);
+    private final Pose point4 = poseFactory.of(96, 12, 90);
     private final Pose point4Control1 = poseFactory.of(103.3818, 75.3004, 0);
     private final Pose point4Control2 = poseFactory.of(132.7188, 32.1636, 0);
-    private final Pose point5 = poseFactory.of(135.0585, 28, 0);
+    private final Pose point5 = poseFactory.of(128, 24, 0);
 
     public BlueAutonHiveRoutine(CommonAutoOp autoOp) {
         this.autoOp = autoOp;
@@ -33,20 +34,42 @@ public class BlueAutonHiveRoutine {
         return sequential(
                 autoOp.intakeStart(),
                 waitMs(500),
-                autoOp.fireShooter(),
+                autoOp.fireShooter(), // 1. Shoot initial 4 loaded balls into Blue Hive
                 parallel(
                         autoOp.follow(path1()),
                         autoOp.flowerKickerDown()
                 ),
                 autoOp.follow(path2()),
-                waitMs(2500),
-                autoOp.follow(path3()),
-                parallel(
-                        autoOp.flowerKickerUp(),
-                        autoOp.follow(path4())
-                ),
-                autoOp.fireShooter(),
-                autoOp.follow(path5())
+                waitMs(400), // Vision Lock Pause: Allows turret to aim Limelight & capture fresh AprilTag pitch (ty)
+
+                // 2. Adaptive Branching: Check if Hive tripped (AprilTags shifted downward)
+                conditional(
+                        autoOp::isHiveTripped, // ENABLE_HIVE_TRIP_CHECK in Turret.java to toggle.
+                        // Branch A: Hive HAS tripped! Proceed with standard primary sequence
+                        sequential(
+                                autoOp.follow(path3()),
+                                parallel(
+                                        autoOp.flowerKickerUp(),
+                                        autoOp.follow(path4())
+                                ),
+                                autoOp.waitUntilTurretAligned(800), // Alignment Lock: Max 800ms wait for camera/turret alignment
+                                autoOp.fireShooter(),
+                                autoOp.follow(path5())
+                        ),
+                        // Branch B: Hive NOT tripped! Return to start pose, collect missed balls, re-shoot at point4
+                        sequential(
+                                autoOp.follow(pathReturnToStart()), // Return back to start pose
+                                autoOp.intakeStart(),
+                                autoOp.follow(pathCollectBalls()),  // Collect missed balls along the way
+                                parallel(
+                                        autoOp.flowerKickerUp(),
+                                        autoOp.follow(path4FromStart())
+                                ),
+                                autoOp.waitUntilTurretAligned(800), // Alignment Lock: Max 800ms wait for camera/turret alignment
+                                autoOp.fireShooter(),               // Re-shoot collected balls to trip Hive!
+                                autoOp.follow(path5())              // Move to park/end position
+                        )
+                )
         );
     }
 
@@ -61,6 +84,21 @@ public class BlueAutonHiveRoutine {
 
     public Path path3() {
         return Paths.line(point2, point3).linear(point2, point3);
+    }
+
+    public Path pathReturnToStart() {
+        Pose start = autoOp.getStartPose();
+        return Paths.line(point2, start).linear(point2, start);
+    }
+
+    public Path pathCollectBalls() {
+        Pose start = autoOp.getStartPose();
+        return Paths.line(start, point1).linear(start, point1);
+    }
+
+    public Path path4FromStart() {
+        Pose start = autoOp.getStartPose();
+        return Paths.curve(start, point4Control1, point4Control2, point4).linear(start, point4);
     }
 
     public Path path4() {

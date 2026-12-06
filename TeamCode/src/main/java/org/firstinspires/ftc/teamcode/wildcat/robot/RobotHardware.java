@@ -89,6 +89,7 @@ public class RobotHardware {
     public Command shooterOpen() { return shooter.openCommand(); }
     public Command shooterClose() { return shooter.closeCommand(); }
     public Command fireShooter() { return shooter.fireCommand(); }
+    public Command waitUntilTurretAligned(long timeoutMs) { return turret.waitUntilAlignedCommand(timeoutMs); }
 
     /**
      * Releases all motors, CRServos, and position servos across all subsystems when stopping the application.
@@ -99,7 +100,13 @@ public class RobotHardware {
         if (flowerKicker != null) flowerKicker.stop();
         if (intake != null) intake.stop();
 
-        // Safely disable PWM on all Servos, CRServos, and ServoControllers in hardwareMap
+        releaseAllServos();
+    }
+
+    /**
+     * Disables PWM signal on every servo, CRServo, and ServoController port in hardwareMap.
+     */
+    public void releaseAllServos() {
         if (opMode != null && opMode.hardwareMap != null) {
             for (com.qualcomm.robotcore.hardware.Servo servo : opMode.hardwareMap.getAll(com.qualcomm.robotcore.hardware.Servo.class)) {
                 if (servo instanceof com.qualcomm.robotcore.hardware.PwmControl) {

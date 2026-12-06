@@ -2,11 +2,15 @@ package org.firstinspires.ftc.teamcode.wildcat.robot;
 
 import com.bylazar.configurables.annotations.Configurable;
 import com.pedropathing.follower.Follower;
+import com.pedropathing.ivy.Command;
+import com.pedropathing.ivy.commands.Commands;
+import com.pedropathing.ivy.groups.Groups;
 import com.pedropathing.math.Pose;
 import com.qualcomm.hardware.limelightvision.LLResult;
 import com.qualcomm.hardware.limelightvision.LLResultTypes;
 import com.qualcomm.hardware.limelightvision.Limelight3A;
 import com.qualcomm.hardware.rev.RevHubOrientationOnRobot;
+import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.hardware.CRServoImplEx;
 import com.qualcomm.robotcore.hardware.DcMotor;
@@ -61,8 +65,8 @@ public class Turret {
     // Hive (target) field locations, Pedro coordinates in inches
     public static final double RED_HIVE_X = 60.0;
     public static final double BLUE_HIVE_X = 84.0;
-    public static final double AUDIENCE_HIVE_Y = 48.0;
-    public static final double BACK_HIVE_Y = 96.0;
+    public static final double AUDIENCE_HIVE_Y = 59.25; // Corrected: Audience Hive Center Y
+    public static final double BACK_HIVE_Y = 84.75;     // Corrected: Back Hive Center Y (144 - 59.25)
 
     // Turret position controller (error in degrees -> CR servo power)
     public static double KP = 0.035;
@@ -88,6 +92,7 @@ public class Turret {
     // Vision correction of the odometry aim (kept after tags drop out, so no jump between vision/odometry)
     public static double VISION_OFFSET_FILTER = 0.3;   // low-pass alpha per loop (0..1)
     public static double MAX_VISION_OFFSET_DEG = 15.0; // bigger disagreement = odometry is badly off, aim by vision directly
+    public static double AIM_TRIM_OFFSET_DEG = 2.5;     // Optional manual trim offset (degrees) for fine tuning shot alignment
 
     // Distance Calculation parameters (inches & degrees)
     public static double CAMERA_HEIGHT_INCHES = 13.7795;
@@ -140,9 +145,11 @@ public class Turret {
     private int lastHomingPos = 0;
     private double lastHomingTime = 0.0;
     private double homingStartTime = -1.0;
+    private final boolean isAuto;
 
     public Turret(OpMode opMode) {
         this.opMode = opMode;
+        this.isAuto = this.opMode.getClass().isAnnotationPresent(Autonomous.class);
         this.timer = new ElapsedTime();
         this.buttonTimer = new ElapsedTime();
 
@@ -182,6 +189,16 @@ public class Turret {
      */
     public void initLoop() {
         if (isHomed) {
+            // Update Limelight vision and RGB indicator light in init_loop so drivers see green alignment in INIT!
+            Pose robotPose = OpModeStorage.getStartPose(OpModeStorage.startPosition);
+            double robotHeadingDeg = Math.toDegrees(robotPose.heading());
+            double currentTurretDeg = getTurretRelativeAngleDeg();
+            double cameraFieldDeg = robotHeadingDeg - currentTurretDeg;
+            double[] targetHive = getTargetHiveCenter(robotPose, OpModeStorage.alliance);
+            updateVision(null, true, targetHive, cameraFieldDeg);
+            double error = (currentTurretDeg + txCenter + AIM_TRIM_OFFSET_DEG) - currentTurretDeg;
+            updateIndicatorLight(targetVisible && Math.abs(error) <= DEADBAND_DEG, error, targetVisible);
+
             this.opMode.telemetry.addData("Turret Homing", "HOMED OK at Straight Center! Pos: %d ticks (%.1f deg)",
                     revEncoder.getCurrentPosition(), getTurretRelativeAngleDeg());
             return;
@@ -246,8 +263,8 @@ public class Turret {
             return;
         }
 
-        // Toggle auto-align mode using Gamepad2 Y button with debounce
-        if (buttonTimer.seconds() > 0.3 && this.opMode.gamepad2.y) {
+        // Toggle auto-align mode using Gamepad2 Y button with debounce (TeleOp only)
+        if (!isAuto && this.opMode.gamepad2 != null && buttonTimer.seconds() > 0.3 && this.opMode.gamepad2.y) {
             buttonTimer.reset();
             autoAlignEnabled = !autoAlignEnabled;
         }
@@ -310,9 +327,9 @@ public class Turret {
                     directVision = true; // odometry disagrees a lot: trust the camera this loop
                 }
             }
-            setpointDeg = directVision
+            setpointDeg = (directVision
                     ? currentTurretDeg + txCenter
-                    : poseAimDeg + (hasVisionOffset ? visionOffsetDeg : 0.0);
+                    : poseAimDeg + (hasVisionOffset ? visionOffsetDeg : 0.0)) + AIM_TRIM_OFFSET_DEG;
         } else if (targetVisible) {
             setpointDeg = currentTurretDeg + txCenter;
         } else {
@@ -321,8 +338,8 @@ public class Turret {
         double limit = 180.0 - SETPOINT_LIMIT_MARGIN_DEG;
         setpointDeg = Math.max(-limit, Math.min(limit, normalizeAngleDeg(setpointDeg)));
 
-        double manualRight = this.opMode.gamepad2.right_trigger; // Positive power = Turn Right
-        double manualLeft = this.opMode.gamepad2.left_trigger;   // Negative power = Turn Left
+        double manualRight = (!isAuto && this.opMode.gamepad2 != null) ? this.opMode.gamepad2.right_trigger : 0.0;
+        double manualLeft = (!isAuto && this.opMode.gamepad2 != null) ? this.opMode.gamepad2.left_trigger : 0.0;
         double turretPower;
         double error = setpointDeg - currentTurretDeg;
 
@@ -367,7 +384,7 @@ public class Turret {
         setTurretPowerWithSoftLimits(turretPower);
 
         // Update goBILDA PWM RGB Indicator Light based on alignment error
-        updateIndicatorLight(isAligned, txCenter, targetVisible);
+        updateIndicatorLight(isAligned, error, targetVisible);
 
         // Detailed Turret Tuning & Status Telemetry
         this.opMode.telemetry.addLine("--- ROBOT POSE & TARGETING ---");
@@ -496,6 +513,13 @@ public class Turret {
     private void updateIndicatorLight(boolean aligned, double errorDeg, boolean visible) {
         if (goBildaRgbServo == null) return;
 
+        // Ensure PWM signal is enabled for the RGB servo port
+        if (goBildaRgbServo instanceof PwmControl && !((PwmControl) goBildaRgbServo).isPwmEnabled()) {
+            try {
+                ((PwmControl) goBildaRgbServo).setPwmEnable();
+            } catch (Exception ignored) {}
+        }
+
         double absError = Math.abs(errorDeg);
 
         if (!visible) {
@@ -576,24 +600,17 @@ public class Turret {
      */
     public static double[] getTargetHiveCenter(Pose robotPose, OpModeStorage.Alliance alliance) {
         double hiveX = (alliance == OpModeStorage.Alliance.RED) ? RED_HIVE_X : BLUE_HIVE_X;
-        double hiveY;
-
-        if (robotPose.y() > BACK_HIVE_Y) {
-            hiveY = BACK_HIVE_Y; // Target Back Hive (opposite audience)
-        } else if (robotPose.y() < AUDIENCE_HIVE_Y) {
-            hiveY = AUDIENCE_HIVE_Y; // Target Audience Hive
-        } else {
-            // Between the Hives: target whichever Hive is closer
-            hiveY = (robotPose.y() > 72.0) ? BACK_HIVE_Y : AUDIENCE_HIVE_Y;
-        }
-
+        double hiveY = (robotPose.y() > 72.0) ? BACK_HIVE_Y : AUDIENCE_HIVE_Y;
         return new double[]{hiveX, hiveY};
     }
 
     public static boolean isTagOnHive(int id, double[] hive) {
         if (id < 30 || id > 45) return false;
-        return Math.abs(getTagFieldY(id) - hive[1]) < 1.0
-                && Math.abs(getTagFieldX(id) - hive[0]) <= HIVE_TAG_MATCH_TOLERANCE_IN;
+        boolean isRedHive = (hive[0] < 72.0);
+        // Red Hive target (X=60) matches IDs 30-37; Blue Hive target (X=84) matches IDs 38-45
+        if (isRedHive && id > 37) return false;
+        if (!isRedHive && id < 38) return false;
+        return Math.abs(getTagFieldX(id) - hive[0]) <= HIVE_TAG_MATCH_TOLERANCE_IN;
     }
 
     public static double getHiveCenterXForTag(int id) {
@@ -637,6 +654,16 @@ public class Turret {
         return isAligned;
     }
 
+    /**
+     * Waits for turret alignment to Hive target with a race deadline timeout (ms).
+     */
+    public Command waitUntilAlignedCommand(long timeoutMs) {
+        return Groups.race(
+                Commands.waitUntil(this::isAligned),
+                Commands.waitMs(timeoutMs)
+        );
+    }
+
     public boolean isHomed() {
         return isHomed;
     }
@@ -674,12 +701,25 @@ public class Turret {
         return fiducialId;
     }
 
+    public static boolean ENABLE_HIVE_TRIP_CHECK = false;      // Set false in FTC Dashboard to disable check during testing
+    public static double HIVE_TRIPPED_TY_THRESHOLD_DEG = 2.0; // Configurable pitch threshold for tripped Hive
+
     public boolean isAutoAlignEnabled() {
         return autoAlignEnabled;
     }
 
     public void setAutoAlignEnabled(boolean enabled) {
         this.autoAlignEnabled = enabled;
+    }
+
+    /**
+     * Returns true if Limelight detects that the Hive AprilTags have dropped downward (or if check is disabled).
+     */
+    public boolean isHiveTripped() {
+        if (!ENABLE_HIVE_TRIP_CHECK) {
+            return true; // Always return true if Hive trip check is disabled for testing!
+        }
+        return targetVisible && (ty <= HIVE_TRIPPED_TY_THRESHOLD_DEG);
     }
 
     /**
