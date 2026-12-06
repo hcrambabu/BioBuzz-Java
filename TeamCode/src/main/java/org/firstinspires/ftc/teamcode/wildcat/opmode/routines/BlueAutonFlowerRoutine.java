@@ -31,7 +31,7 @@ public class BlueAutonFlowerRoutine {
     private final Pose otherSidePose = poseFactory.of(72, 120, 270);
 
     // Fallback curve control point (48, 0) to point1 (128, 24)
-    private final Pose otherSideParkControl = poseFactory.of(48, 0, 0);
+    private final Pose otherSideParkControl = poseFactory.of(48, 0, 270);
 
     public BlueAutonFlowerRoutine(CommonAutoOp autoOp) {
         this.autoOp = autoOp;
@@ -45,9 +45,9 @@ public class BlueAutonFlowerRoutine {
                 // 1. Wait up to 7.0 seconds for primary Hive AprilTags to become visible & aligned
                 autoOp.waitUntilTurretAligned(7000),
 
-                // 2. Check if primary side AprilTags are visible
+                // 2. Check if primary side AprilTags are visible (or skip fallback if disabled)
                 conditional(
-                        autoOp::isTargetVisible,
+                        autoOp::isTargetVisibleOrSkipFallback,
 
                         // ---- PRIMARY ROUTINE (Tags Visible) ----
                         sequential(

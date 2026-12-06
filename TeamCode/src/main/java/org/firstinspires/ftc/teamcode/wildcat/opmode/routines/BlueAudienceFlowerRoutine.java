@@ -48,9 +48,9 @@ public class BlueAudienceFlowerRoutine {
                 // 1. Wait up to 7.0 seconds for primary Hive AprilTags to become visible & aligned
                 autoOp.waitUntilTurretAligned(7000),
 
-                // 2. Check if primary side AprilTags are visible
+                // 2. Check if primary side AprilTags are visible (or skip fallback if disabled)
                 conditional(
-                        autoOp::isTargetVisible,
+                        autoOp::isTargetVisibleOrSkipFallback,
 
                         // ---- PRIMARY ROUTINE (Tags Visible) ----
                         sequential(

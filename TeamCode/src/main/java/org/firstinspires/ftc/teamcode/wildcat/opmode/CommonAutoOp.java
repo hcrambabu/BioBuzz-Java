@@ -42,6 +42,19 @@ public abstract class CommonAutoOp extends LinearOpMode {
     public Command waitUntilTurretAligned(long timeoutMs) { return robot.waitUntilTurretAligned(timeoutMs); }
     public Command waitUntilTurretAligned() { return waitUntilTurretAligned(800); }
 
+    public static boolean ENABLE_FALLBACK_FLOW = true; // Set false in FTC Dashboard to skip alternative flow
+
+    /**
+     * Returns true if Limelight camera currently detects target Hive AprilTags,
+     * or if the alternative fallback flow is disabled (forcing primary branch).
+     */
+    public boolean isTargetVisibleOrSkipFallback() {
+        if (!ENABLE_FALLBACK_FLOW) {
+            return true; // Skip alternative fallback flow during testing/matches
+        }
+        return isTargetVisible();
+    }
+
     /**
      * Returns true if Limelight camera currently detects target Hive AprilTags.
      */

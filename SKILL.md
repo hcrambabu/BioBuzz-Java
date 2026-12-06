@@ -1,6 +1,6 @@
 ---
 name: ftc-biobuzz-wildcat
-description: Project skill for FTC 2026-2027 BioBuzz WildCat codebase. Contains hardware mappings, control architecture, vision targeting algorithms (Limelight 3A AprilTag 36h11), 4-cluster center offsets, Pedro Pathing pose localization, goBILDA 5203 flywheel velocity PIDF control, piecewise-linear interpolation distance tables, color sensor ball classification (Pollen vs Nectar), magnetic switch zeroing homing, StartPosition presets, strategy-pattern autonomous routines, Blue Alliance 7s AprilTag visibility wait & fallback strategy, and team contribution guidelines.
+description: Project skill for FTC 2026-2027 BioBuzz WildCat codebase. Contains hardware mappings, control architecture, vision targeting algorithms (Limelight 3A AprilTag 36h11), 4-cluster center offsets, Pedro Pathing pose localization, goBILDA 5203 flywheel velocity PIDF control, piecewise-linear interpolation distance tables, color sensor ball classification (Pollen vs Nectar), magnetic switch zeroing homing, StartPosition presets, strategy-pattern autonomous routines, configurable fallback flow toggle, and team contribution guidelines.
 license: WildCat FTC 2026-2027
 metadata:
   author: WildCat Robotics Team
@@ -15,7 +15,7 @@ metadata:
   - pidf
   - pedro-pathing
   - gobilda
-  - blue-flower-fallback
+  - enable-fallback-flow
 ---
 
 # FTC 2026-2027 BioBuzz WildCat Project Skill & Engineering Standards
@@ -26,39 +26,31 @@ The **WildCat BioBuzz Codebase** controls an FTC robot equipped with a 360° Vis
 
 ---
 
-## 2. Blue Alliance 7-Second AprilTag Visibility Wait & Fallback (`BlueAutonFlowerRoutine` & `BlueAudienceFlowerRoutine`)
+## 2. Configurable Alternative Fallback Flow Toggle (`ENABLE_FALLBACK_FLOW`)
 
-In `BlueAutonFlowerRoutine` and `BlueAudienceFlowerRoutine`:
-- **7.0-Second Bounded Visibility Wait**: `waitUntilTurretAligned(7000)` waits up to $7.0\text{ seconds}$ for Blue Hive AprilTags to become visible. As soon as tags appear, it proceeds **INSTANTLY**.
-- **Blue Alliance Fallback Pose**: **`otherSidePose` $(72.0, 120.0, 270^\circ)$**.
-- **Blue Alliance Fallback Parking Control Point**: **`otherSideParkControl` $(48.0, 0.0, 0^\circ)$**.
+In `CommonAutoOp.java`, the fallback/alternative routine flow can be enabled or disabled via FTC Dashboard or code using `ENABLE_FALLBACK_FLOW`:
 
 ```java
-// BlueAutonFlowerRoutine.java & BlueAudienceFlowerRoutine.java
-public Command autoRoutine() {
-    return sequential(
-            autoOp.intakeStart(),
-            waitMs(500),
-            autoOp.waitUntilTurretAligned(7000), // Max 7.0s wait for Blue Hive AprilTags
+@Configurable
+public abstract class CommonAutoOp extends LinearOpMode {
+    public static boolean ENABLE_FALLBACK_FLOW = true; // Set false in FTC Dashboard to skip alternative flow
 
-            conditional(
-                    autoOp::isTargetVisible,
-                    // Primary Sequence (Primary Tags Visible)
-                    sequential( ... ),
-                    // Fallback Sequence (Primary Tags NOT Visible after 7s -> Drive to (72, 120, 270))
-                    sequential(
-                            autoOp.follow(pathOtherSide()),      // Drive to (72, 120, 270)
-                            autoOp.waitUntilTurretAligned(3000), // Lock turret alignment on other side Hive
-                            autoOp.fireShooter(),                // Shoot pre-loaded balls
-                            parallel(
-                                    autoOp.follow(pathParkFromOtherSide()), // Curve via (48, 0) to park (128, 24)
-                                    sequential(waitMs(800), autoOp.flowerKickerUp())
-                            )
-                    )
-            )
-    );
+    /**
+     * Returns true if Limelight camera currently detects target Hive AprilTags,
+     * or if the alternative fallback flow is disabled (forcing primary branch execution).
+     */
+    public boolean isTargetVisibleOrSkipFallback() {
+        if (!ENABLE_FALLBACK_FLOW) {
+            return true; // Skip alternative fallback flow during matches/testing!
+        }
+        return isTargetVisible();
+    }
 }
 ```
+
+### Flow Execution:
+- **`ENABLE_FALLBACK_FLOW = true`**: Evaluates Limelight `isTargetVisible()`. If AprilTags are visible $\to$ executes primary branch. If AprilTags remain invisible after 7s $\to$ executes alternative fallback branch to `otherSidePose` $(72, 24, 90)$ / $(72, 120, 270)$.
+- **`ENABLE_FALLBACK_FLOW = false`**: `isTargetVisibleOrSkipFallback()` immediately returns `true`, completely skipping the alternative fallback branch and forcing execution of the primary branch!
 
 ---
 
