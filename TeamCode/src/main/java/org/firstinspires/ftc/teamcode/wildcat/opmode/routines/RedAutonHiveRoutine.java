@@ -33,8 +33,6 @@ public class RedAutonHiveRoutine {
                 autoOp.intakeStart(),
                 waitMs(500),
                 autoOp.fireShooter(), // 1. Shoot initial 4 loaded balls into Hive
-//                autoOp.flowerKickerDown()
-//                Comment below to test shooting alone.
                 parallel(
                         autoOp.follow(path1()),
                         autoOp.flowerKickerDown()
@@ -44,7 +42,7 @@ public class RedAutonHiveRoutine {
 
                 // 2. Adaptive Branching: Check if Hive tripped (AprilTags shifted downward)
                 conditional(
-                        autoOp::isHiveTripped, // ENABLE_HIVE_TRIP_CHECK to turn on.
+                        autoOp::isHiveTripped, // ENABLE_HIVE_TRIP_CHECK in Turret.java to toggle.
                         // Branch A: Hive HAS tripped! Proceed with standard primary sequence
                         sequential(
                                 parallel(
@@ -55,18 +53,15 @@ public class RedAutonHiveRoutine {
                                 autoOp.fireShooter(),
                                 autoOp.follow(path4())
                         ),
-                        // Branch B: Hive NOT tripped! Return to start pose, collect missed balls, re-shoot at point3
+                        // Branch B: Hive NOT tripped! Return to start pose, shoot collected balls, then drive directly to park (point4)
                         sequential(
-                                autoOp.follow(pathReturnToStart()), // Return back to start pose
-                                autoOp.intakeStart(),
-                                autoOp.follow(pathCollectBalls()),  // Collect missed balls along the way
                                 parallel(
                                         autoOp.flowerKickerUp(),
-                                        autoOp.follow(path3FromStart())
+                                        autoOp.follow(pathReturnToStart()) // Return back to start pose
                                 ),
-                                autoOp.waitUntilTurretAligned(800), // Alignment Lock: Max 800ms wait for camera/turret alignment
-                                autoOp.fireShooter(),               // Re-shoot collected balls to trip Hive!
-                                autoOp.follow(path4())              // Move to park/end position
+                                autoOp.waitUntilTurretAligned(800), // Lock camera alignment on Hive
+                                autoOp.fireShooter(),               // Shoot collected balls from start pose to trip Hive!
+                                autoOp.follow(startToEndPath())     // Drive directly from start pose to park (point4)
                         )
                 )
         );
@@ -102,5 +97,10 @@ public class RedAutonHiveRoutine {
 
     public Path path4() {
         return Paths.line(point3, point4).linear(point3, point4);
+    }
+
+    public Path startToEndPath() {
+        Pose start = autoOp.getStartPose();
+        return Paths.line(start, point4).linear(start, point4);
     }
 }
