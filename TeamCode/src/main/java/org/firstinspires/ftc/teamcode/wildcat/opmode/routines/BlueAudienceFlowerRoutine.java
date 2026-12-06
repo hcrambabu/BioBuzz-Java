@@ -1,5 +1,6 @@
 package org.firstinspires.ftc.teamcode.wildcat.opmode.routines;
 
+import static com.pedropathing.ivy.commands.Commands.conditional;
 import static com.pedropathing.ivy.commands.Commands.waitMs;
 import static com.pedropathing.ivy.groups.Groups.parallel;
 import static com.pedropathing.ivy.groups.Groups.sequential;
@@ -13,11 +14,10 @@ import com.pedropathing.paths.Path;
 import org.firstinspires.ftc.teamcode.wildcat.opmode.CommonAutoOp;
 
 /**
- * Autonomous strategy for Blue Audience Start + Flower Intake:
- * 1. Shoots 4 pre-loaded balls into Blue Audience Hive.
- * 2. Drives to adjacent Flower structure with Flower Kicker lowered & Intake running to collect balls.
- * 3. Aligns turret to Hive & shoots collected balls directly from Flower pose!
- * 4. Drives away to park and raises Flower Kicker after a 400ms delay so kicker arm doesn't snag on Flower.
+ * Autonomous strategy for Blue Audience Start + Flower Intake with 7s Primary Visibility Wait & Fallback:
+ * 1. Waits up to 7s for primary Hive AprilTags to become visible & aligned.
+ * 2. If primary tags visible -> Shoots 4 balls, drives to Flower, collects, re-shoots, and parks via point4Control1 (72, 48).
+ * 3. If primary tags NOT visible after 7s -> Drives to otherSidePose (72, 120, 270), aims at other side AprilTags, shoots, and parks via otherSideParkControl (48, 0) to (128, 24).
  */
 public class BlueAudienceFlowerRoutine {
 
@@ -27,8 +27,14 @@ public class BlueAudienceFlowerRoutine {
     private final Pose point1 = poseFactory.of(90, 24, -90);
     private final Pose point1Control1 = poseFactory.of(72, 48, 0);
     private final Pose point2 = poseFactory.of(90, 18, 270);
+
+    // Fallback pose for other side AprilTags if primary side is not visible after 7s
+    private final Pose otherSidePose = poseFactory.of(72, 120, 270);
+
+    // Final parking pose (128, 24) and fallback curve control point (48, 0)
     private final Pose point4 = poseFactory.of(128, 24, 0);
     private final Pose point4Control1 = poseFactory.of(72, 48, 0);
+    private final Pose otherSideParkControl = poseFactory.of(48, 0, 0);
 
     public BlueAudienceFlowerRoutine(CommonAutoOp autoOp) {
         this.autoOp = autoOp;
@@ -36,28 +42,51 @@ public class BlueAudienceFlowerRoutine {
 
     public Command autoRoutine() {
         return sequential(
-                // 1. Shoot 4 pre-loaded balls into Blue Audience Hive
                 autoOp.intakeStart(),
                 waitMs(500),
-                autoOp.fireShooter(),
 
-                // 2. Drive to Flower structure with Flower Kicker lowered & Intake active to collect balls
-                parallel(
-                        autoOp.flowerKickerDown(),
-                        autoOp.follow(path1())
-                ),
-                autoOp.follow(path2()), // Drive into Flower structure to intake balls
+                // 1. Wait up to 7.0 seconds for primary Hive AprilTags to become visible & aligned
+                autoOp.waitUntilTurretAligned(7000),
 
-                // 3. Align turret & shoot collected balls directly from Flower pose!
-                autoOp.waitUntilTurretAligned(800), // Ensure camera & turret lock onto Hive target
-                autoOp.fireShooter(),               // Launch collected balls!
+                // 2. Check if primary side AprilTags are visible
+                conditional(
+                        autoOp::isTargetVisible,
 
-                // 4. Drive away to park, raising Flower Kicker after 400ms delay so kicker doesn't snag!
-                parallel(
-                        autoOp.follow(path4()),
+                        // ---- PRIMARY ROUTINE (Tags Visible) ----
                         sequential(
-                                waitMs(800),
-                                autoOp.flowerKickerUp()
+                                autoOp.fireShooter(), // Shoot initial 4 pre-loaded balls into Hive
+                                parallel(
+                                        autoOp.flowerKickerDown(),
+                                        autoOp.follow(path1())
+                                ),
+                                autoOp.follow(path2()), // Drive into Flower to intake balls
+                                autoOp.waitUntilTurretAligned(800),
+                                autoOp.fireShooter(),   // Shoot collected balls!
+
+                                // Drive away to park via point4Control1 (72, 48), raising kicker after 800ms delay
+                                parallel(
+                                        autoOp.follow(path4()),
+                                        sequential(
+                                                waitMs(800),
+                                                autoOp.flowerKickerUp()
+                                        )
+                                )
+                        ),
+
+                        // ---- FALLBACK ROUTINE (Tags NOT Visible after 7s) ----
+                        sequential(
+                                autoOp.follow(pathOtherSide()),      // Drive to (72, 120, 270) to look for other side AprilTags
+                                autoOp.waitUntilTurretAligned(3000), // Lock turret alignment on other side Hive
+                                autoOp.fireShooter(),                // Shoot pre-loaded balls into other side Hive!
+
+                                // Drive to final pose (128, 24) via otherSideParkControl (48, 0)
+                                parallel(
+                                        autoOp.follow(pathParkFromOtherSide()),
+                                        sequential(
+                                                waitMs(800),
+                                                autoOp.flowerKickerUp()
+                                        )
+                                )
                         )
                 )
         );
@@ -74,5 +103,14 @@ public class BlueAudienceFlowerRoutine {
 
     public Path path4() {
         return Paths.curve(point2, point4Control1, point4).linear(point2, point4);
+    }
+
+    public Path pathOtherSide() {
+        Pose start = autoOp.getStartPose();
+        return Paths.line(start, otherSidePose).linear(start, otherSidePose);
+    }
+
+    public Path pathParkFromOtherSide() {
+        return Paths.curve(otherSidePose, otherSideParkControl, point4).linear(otherSidePose, point4);
     }
 }
