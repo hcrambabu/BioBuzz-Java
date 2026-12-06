@@ -701,7 +701,7 @@ public class Turret {
         return fiducialId;
     }
 
-    public static boolean ENABLE_HIVE_TRIP_CHECK = false;      // Set false in FTC Dashboard to disable check during testing
+    public static boolean ENABLE_HIVE_TRIP_CHECK = true;      // Set false in FTC Dashboard to disable check during testing
     public static double HIVE_TRIPPED_TY_THRESHOLD_DEG = 2.0; // Configurable pitch threshold for tripped Hive
 
     public boolean isAutoAlignEnabled() {

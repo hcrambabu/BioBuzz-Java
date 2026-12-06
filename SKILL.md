@@ -1,6 +1,6 @@
 ---
 name: ftc-biobuzz-wildcat
-description: Project skill for FTC 2026-2027 BioBuzz WildCat codebase. Contains hardware mappings, control architecture, vision targeting algorithms (Limelight 3A AprilTag 36h11), 4-cluster center offsets, Pedro Pathing pose localization, goBILDA 5203 flywheel velocity PIDF control, piecewise-linear interpolation distance tables, color sensor ball classification (Pollen vs Nectar), magnetic switch zeroing homing, StartPosition presets, strategy-pattern autonomous routines, delayed kicker lifting on park, and team contribution guidelines.
+description: Project skill for FTC 2026-2027 BioBuzz WildCat codebase. Contains hardware mappings, control architecture, vision targeting algorithms (Limelight 3A AprilTag 36h11), 4-cluster center offsets, Pedro Pathing pose localization, goBILDA 5203 flywheel velocity PIDF control, piecewise-linear interpolation distance tables, color sensor ball classification (Pollen vs Nectar), magnetic switch zeroing homing, StartPosition presets, strategy-pattern autonomous routines, synchronized Blue/Red Branch B retry trajectories, and team contribution guidelines.
 license: WildCat FTC 2026-2027
 metadata:
   author: WildCat Robotics Team
@@ -15,7 +15,7 @@ metadata:
   - pidf
   - pedro-pathing
   - gobilda
-  - delayed-kicker-up
+  - blue-hive-retry
 ---
 
 # FTC 2026-2027 BioBuzz WildCat Project Skill & Engineering Standards
@@ -26,22 +26,26 @@ The **WildCat BioBuzz Codebase** controls an FTC robot equipped with a 360° Vis
 
 ---
 
-## 2. Delayed Kicker Lifting During Parking (`parallel(follow(parkPath), sequential(waitMs(400), flowerKickerUp))`)
+## 2. Synchronized Blue & Red Branch B Retry Sequences (`BlueAutonHiveRoutine` & `RedAutonHiveRoutine`)
 
-In `BlueAudienceFlowerRoutine` and `RedBackFlowerRoutine`, lifting the Flower Kicker is delayed by **400 ms** after driving away from the Flower structure:
+Both `BlueAutonHiveRoutine` and `RedAutonHiveRoutine` share identical Branch B fallback retry sequences:
 
 ```java
-// Drive away to park first, lifting kicker 400ms after backing out
-parallel(
-        autoOp.follow(path4()), // or path5()
-        sequential(
-                waitMs(400),    // 400ms delay while chassis moves out of Flower structure
-                autoOp.flowerKickerUp()
-        )
+// Branch B: Hive NOT tripped! Return to start pose, shoot collected balls, then drive directly to park
+sequential(
+        // B1. Return to start pose while raising kicker
+        parallel(
+                autoOp.flowerKickerUp(),
+                autoOp.follow(pathReturnToStart()) // (point2 -> start)
+        ),
+        // B2. Lock camera alignment & fire collected balls from start pose to trip Hive!
+        autoOp.waitUntilTurretAligned(800),
+        autoOp.fireShooter(),
+
+        // B3. Drive directly from start pose to final park location via startToEndPath()
+        autoOp.follow(startToEndPath())            // (start -> park)
 )
 ```
-
-- **Physical Advantage**: Gives the robot chassis $400\text{ ms}$ to back out of the physical Flower structure before lifting the Flower Kicker arm, completely eliminating mechanical snagging or getting caught on the Flower structure.
 
 ---
 

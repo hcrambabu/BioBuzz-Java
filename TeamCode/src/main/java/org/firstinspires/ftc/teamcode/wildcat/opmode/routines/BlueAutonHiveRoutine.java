@@ -56,18 +56,15 @@ public class BlueAutonHiveRoutine {
                                 autoOp.fireShooter(),
                                 autoOp.follow(path5())
                         ),
-                        // Branch B: Hive NOT tripped! Return to start pose, collect missed balls, re-shoot at point4
+                        // Branch B: Hive NOT tripped! Return to start pose, shoot collected balls, then drive directly to park (point5)
                         sequential(
-                                autoOp.follow(pathReturnToStart()), // Return back to start pose
-                                autoOp.intakeStart(),
-                                autoOp.follow(pathCollectBalls()),  // Collect missed balls along the way
                                 parallel(
                                         autoOp.flowerKickerUp(),
-                                        autoOp.follow(path4FromStart())
+                                        autoOp.follow(pathReturnToStart()) // Return back to start pose
                                 ),
-                                autoOp.waitUntilTurretAligned(800), // Alignment Lock: Max 800ms wait for camera/turret alignment
-                                autoOp.fireShooter(),               // Re-shoot collected balls to trip Hive!
-                                autoOp.follow(path5())              // Move to park/end position
+                                autoOp.waitUntilTurretAligned(800), // Lock camera alignment on Hive
+                                autoOp.fireShooter(),               // Shoot collected balls from start pose to trip Hive!
+                                autoOp.follow(startToEndPath())     // Drive directly from start pose to park (point5)
                         )
                 )
         );
@@ -107,5 +104,10 @@ public class BlueAutonHiveRoutine {
 
     public Path path5() {
         return Paths.line(point4, point5).linear(point4, point5);
+    }
+
+    public Path startToEndPath() {
+        Pose start = autoOp.getStartPose();
+        return Paths.curve(start, point4Control1, point4Control2, point5).linear(start, point5);
     }
 }
