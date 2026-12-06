@@ -43,6 +43,13 @@ public abstract class CommonAutoOp extends LinearOpMode {
     public Command waitUntilTurretAligned() { return waitUntilTurretAligned(800); }
 
     /**
+     * Returns true if Limelight camera currently detects target Hive AprilTags.
+     */
+    public boolean isTargetVisible() {
+        return turret != null && turret.isTargetVisible();
+    }
+
+    /**
      * Returns true if Limelight detects that the Hive AprilTags have dropped (Hive has tripped).
      */
     public boolean isHiveTripped() {

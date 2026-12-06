@@ -1,6 +1,6 @@
 ---
 name: ftc-biobuzz-wildcat
-description: Project skill for FTC 2026-2027 BioBuzz WildCat codebase. Contains hardware mappings, control architecture, vision targeting algorithms (Limelight 3A AprilTag 36h11), 4-cluster center offsets, Pedro Pathing pose localization, goBILDA 5203 flywheel velocity PIDF control, piecewise-linear interpolation distance tables, color sensor ball classification (Pollen vs Nectar), magnetic switch zeroing homing, StartPosition presets, strategy-pattern autonomous routines, synchronized Blue/Red Branch B retry trajectories, and team contribution guidelines.
+description: Project skill for FTC 2026-2027 BioBuzz WildCat codebase. Contains hardware mappings, control architecture, vision targeting algorithms (Limelight 3A AprilTag 36h11), 4-cluster center offsets, Pedro Pathing pose localization, goBILDA 5203 flywheel velocity PIDF control, piecewise-linear interpolation distance tables, color sensor ball classification (Pollen vs Nectar), magnetic switch zeroing homing, StartPosition presets, strategy-pattern autonomous routines, Blue Alliance 7s AprilTag visibility wait & fallback strategy, and team contribution guidelines.
 license: WildCat FTC 2026-2027
 metadata:
   author: WildCat Robotics Team
@@ -15,7 +15,7 @@ metadata:
   - pidf
   - pedro-pathing
   - gobilda
-  - blue-hive-retry
+  - blue-flower-fallback
 ---
 
 # FTC 2026-2027 BioBuzz WildCat Project Skill & Engineering Standards
@@ -26,25 +26,38 @@ The **WildCat BioBuzz Codebase** controls an FTC robot equipped with a 360° Vis
 
 ---
 
-## 2. Synchronized Blue & Red Branch B Retry Sequences (`BlueAutonHiveRoutine` & `RedAutonHiveRoutine`)
+## 2. Blue Alliance 7-Second AprilTag Visibility Wait & Fallback (`BlueAutonFlowerRoutine` & `BlueAudienceFlowerRoutine`)
 
-Both `BlueAutonHiveRoutine` and `RedAutonHiveRoutine` share identical Branch B fallback retry sequences:
+In `BlueAutonFlowerRoutine` and `BlueAudienceFlowerRoutine`:
+- **7.0-Second Bounded Visibility Wait**: `waitUntilTurretAligned(7000)` waits up to $7.0\text{ seconds}$ for Blue Hive AprilTags to become visible. As soon as tags appear, it proceeds **INSTANTLY**.
+- **Blue Alliance Fallback Pose**: **`otherSidePose` $(72.0, 120.0, 270^\circ)$**.
+- **Blue Alliance Fallback Parking Control Point**: **`otherSideParkControl` $(48.0, 0.0, 0^\circ)$**.
 
 ```java
-// Branch B: Hive NOT tripped! Return to start pose, shoot collected balls, then drive directly to park
-sequential(
-        // B1. Return to start pose while raising kicker
-        parallel(
-                autoOp.flowerKickerUp(),
-                autoOp.follow(pathReturnToStart()) // (point2 -> start)
-        ),
-        // B2. Lock camera alignment & fire collected balls from start pose to trip Hive!
-        autoOp.waitUntilTurretAligned(800),
-        autoOp.fireShooter(),
+// BlueAutonFlowerRoutine.java & BlueAudienceFlowerRoutine.java
+public Command autoRoutine() {
+    return sequential(
+            autoOp.intakeStart(),
+            waitMs(500),
+            autoOp.waitUntilTurretAligned(7000), // Max 7.0s wait for Blue Hive AprilTags
 
-        // B3. Drive directly from start pose to final park location via startToEndPath()
-        autoOp.follow(startToEndPath())            // (start -> park)
-)
+            conditional(
+                    autoOp::isTargetVisible,
+                    // Primary Sequence (Primary Tags Visible)
+                    sequential( ... ),
+                    // Fallback Sequence (Primary Tags NOT Visible after 7s -> Drive to (72, 120, 270))
+                    sequential(
+                            autoOp.follow(pathOtherSide()),      // Drive to (72, 120, 270)
+                            autoOp.waitUntilTurretAligned(3000), // Lock turret alignment on other side Hive
+                            autoOp.fireShooter(),                // Shoot pre-loaded balls
+                            parallel(
+                                    autoOp.follow(pathParkFromOtherSide()), // Curve via (48, 0) to park (128, 24)
+                                    sequential(waitMs(800), autoOp.flowerKickerUp())
+                            )
+                    )
+            )
+    );
+}
 ```
 
 ---
