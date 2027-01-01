@@ -1,6 +1,6 @@
 ---
 name: ftc-biobuzz-wildcat
-description: Project skill for FTC 2026-2027 BioBuzz WildCat codebase. Contains hardware mappings, control architecture, vision targeting algorithms (Limelight 3A AprilTag 36h11), 4-cluster center offsets, Pedro Pathing pose localization, goBILDA 5203 flywheel velocity PIDF control, piecewise-linear interpolation distance tables, color sensor ball classification (Pollen vs Nectar), magnetic switch zeroing homing, StartPosition presets, strategy-pattern autonomous routines, configurable fallback flow toggle, and team contribution guidelines.
+description: Project skill for FTC 2026-2027 BioBuzz WildCat codebase. Contains hardware mappings, control architecture, vision targeting algorithms (Limelight 3A AprilTag 36h11), 4-cluster center offsets, Pedro Pathing pose localization, goBILDA 5203 flywheel velocity PIDF control, piecewise-linear interpolation distance tables, color sensor ball classification (Pollen vs Nectar), magnetic switch zeroing homing, StartPosition presets, strategy-pattern autonomous routines, dual TeleOp indexer modes (G2 A = Direct Open, G2 B = Speed-Gated Pulse Fire), and team contribution guidelines.
 license: WildCat FTC 2026-2027
 metadata:
   author: WildCat Robotics Team
@@ -15,7 +15,7 @@ metadata:
   - pidf
   - pedro-pathing
   - gobilda
-  - enable-fallback-flow
+  - teleop-g2-controls
 ---
 
 # FTC 2026-2027 BioBuzz WildCat Project Skill & Engineering Standards
@@ -26,31 +26,31 @@ The **WildCat BioBuzz Codebase** controls an FTC robot equipped with a 360° Vis
 
 ---
 
-## 2. Configurable Alternative Fallback Flow Toggle (`ENABLE_FALLBACK_FLOW`)
+## 2. TeleOp Gamepad 2 Shooting Controls (`Shooter.java`)
 
-In `CommonAutoOp.java`, the fallback/alternative routine flow can be enabled or disabled via FTC Dashboard or code using `ENABLE_FALLBACK_FLOW`:
+In TeleOp, Gamepad 2 provides dual indexer control modes simultaneously without requiring pre-match configuration:
 
 ```java
-@Configurable
-public abstract class CommonAutoOp extends LinearOpMode {
-    public static boolean ENABLE_FALLBACK_FLOW = true; // Set false in FTC Dashboard to skip alternative flow
-
-    /**
-     * Returns true if Limelight camera currently detects target Hive AprilTags,
-     * or if the alternative fallback flow is disabled (forcing primary branch execution).
-     */
-    public boolean isTargetVisibleOrSkipFallback() {
-        if (!ENABLE_FALLBACK_FLOW) {
-            return true; // Skip alternative fallback flow during matches/testing!
-        }
-        return isTargetVisible();
+// Shooter.java (loop)
+if (!isAuto && this.opMode.gamepad2 != null) {
+    if (this.opMode.gamepad2.a) {
+        // Gamepad 2 A = Direct Manual Open
+        indexerState = IndexerState.IDLE_CLOSED;
+        open();
+    } else if (this.opMode.gamepad2.b) {
+        // Gamepad 2 B = Automated Speed-Gated Pulse Fire
+        updateTeleOpGatedIndexer(true);
+    } else {
+        updateTeleOpGatedIndexer(false);
     }
 }
+this.shooterServo.setPosition(shooterServoPos);
 ```
 
-### Flow Execution:
-- **`ENABLE_FALLBACK_FLOW = true`**: Evaluates Limelight `isTargetVisible()`. If AprilTags are visible $\to$ executes primary branch. If AprilTags remain invisible after 7s $\to$ executes alternative fallback branch to `otherSidePose` $(72, 24, 90)$ / $(72, 120, 270)$.
-- **`ENABLE_FALLBACK_FLOW = false`**: `isTargetVisibleOrSkipFallback()` immediately returns `true`, completely skipping the alternative fallback branch and forcing execution of the primary branch!
+### Gamepad 2 Firing Controls:
+- **`Gamepad 2 A` (Hold)**: **Direct Manual Open** ($0.0$). Indexer gate stays open while held, closes ($0.4$) when released.
+- **`Gamepad 2 B` (Hold)**: **Automated Speed-Gated Pulse Fire**. Automatically pulses indexer gate open ($220\text{ms}$) only when flywheel velocity is ready, closing ($250\text{ms}$) for speed recovery before releasing the next ball.
+- **Autonomous Mode (`isAuto == true`)**: Autonomous commands (`fireShooter()`, `openCommand()`, `closeCommand()`) run 100% undisturbed!
 
 ---
 

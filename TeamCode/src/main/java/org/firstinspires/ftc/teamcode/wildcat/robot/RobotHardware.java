@@ -7,6 +7,7 @@ import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.util.ElapsedTime;
 
 import org.firstinspires.ftc.teamcode.pedro.Constants;
+import org.firstinspires.ftc.teamcode.wildcat.opmode.CommonAutoOp;
 
 /**
  * Centralized Robot Hardware & Subsystems Container.
@@ -52,10 +53,25 @@ public class RobotHardware {
             OpModeStorage.startPosition = options[(OpModeStorage.startPosition.ordinal() + step) % options.length];
         }
 
+        // Toggle Adaptive Strategy Mode during pre-match INIT (Gamepad1 X button)
+        if (opMode.gamepad1 != null && startPoseTimer.seconds() > 0.3 && opMode.gamepad1.x) {
+            startPoseTimer.reset();
+            OpModeStorage.adaptiveStrategyMode = (OpModeStorage.adaptiveStrategyMode == OpModeStorage.AdaptiveStrategyMode.ENABLE_ALL)
+                    ? OpModeStorage.AdaptiveStrategyMode.DISABLE_ALL
+                    : OpModeStorage.AdaptiveStrategyMode.ENABLE_ALL;
+        }
+
+        // Apply selected modes to flags
+        boolean isAdaptiveEnabled = (OpModeStorage.adaptiveStrategyMode == OpModeStorage.AdaptiveStrategyMode.ENABLE_ALL);
+        Turret.ENABLE_HIVE_TRIP_CHECK = isAdaptiveEnabled;
+        CommonAutoOp.ENABLE_FALLBACK_FLOW = isAdaptiveEnabled;
+
         // getStartPose automatically sets OpModeStorage.alliance based on the selected preset!
         startPose = OpModeStorage.getStartPose(OpModeStorage.startPosition);
         opMode.telemetry.addData("Alliance", OpModeStorage.alliance);
         opMode.telemetry.addData("Start Position (G1 Dpad Up/Down)", OpModeStorage.startPosition);
+        opMode.telemetry.addData("Adaptive Strategy (G1 X)", "%s (Hive Trip: %b | Flower Fallback Flow: %b)",
+                OpModeStorage.adaptiveStrategyMode, isAdaptiveEnabled, isAdaptiveEnabled);
         opMode.telemetry.addData("Start Pose", "X=%.1f Y=%.1f H=%.0f deg", startPose.x(), startPose.y(), Math.toDegrees(startPose.heading()));
 
         // Continuously runs homing & pre-match target calculations while robot is waiting in INIT phase

@@ -40,7 +40,7 @@ public class BlueAutonHiveRoutine {
                         autoOp.flowerKickerDown()
                 ),
                 autoOp.follow(path2()),
-                waitMs(400), // Vision Lock Pause: Allows turret to aim Limelight & capture fresh AprilTag pitch (ty)
+                autoOp.waitUntilTurretAligned(1200), // Vision & Hive Trip Lock Pause: 1.2s wait for Hive to physically tilt & camera to lock
 
                 // 2. Adaptive Branching: Check if Hive tripped (AprilTags shifted downward)
                 conditional(
@@ -108,6 +108,6 @@ public class BlueAutonHiveRoutine {
 
     public Path startToEndPath() {
         Pose start = autoOp.getStartPose();
-        return Paths.curve(start, point4Control1, point4Control2, point5).linear(start, point5);
+        return Paths.curve(start, poseFactory.of(144, 84, 270), point5).linear(start, point5);
     }
 }

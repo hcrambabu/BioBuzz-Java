@@ -49,7 +49,7 @@ public class Shooter {
     // The 2-point defaults below reproduce the old linear curve until real measured data is entered.
     // Pollen: measured midpoints of the scoring band (min/max) - 30..50 in. TODO: extend beyond 50 in.
     public static double[] POLLEN_DISTANCES = {30.0, 35.0, 38.0, 47.0, 50.0};
-    public static double[] POLLEN_SPEEDS = {980, 1010, 1020, 1100, 1120};
+    public static double[] POLLEN_SPEEDS = {980, 1010, 1020, 1040, 1050};
     // Nectar: NOT yet measured (old linear placeholder)
     public static double[] NECTAR_DISTANCES = {20.0, 120.0};
     public static double[] NECTAR_SPEEDS = {1400.0, 2500.0};
@@ -279,19 +279,15 @@ public class Shooter {
 
         // Indexer Servo Lever Control (TeleOp only; Auto drives servo via fireCommand())
         if (!isAuto && this.opMode.gamepad2 != null) {
-            if (this.opMode.gamepad2.b) {
-                // Emergency manual override: hold G2 B to force lever open regardless of flywheel speed
+            if (this.opMode.gamepad2.a) {
+                // Gamepad2 A = Direct manual open
                 indexerState = IndexerState.IDLE_CLOSED;
                 open();
-            } else if (!GATED_SHOOTING_ENABLED) {
-                indexerState = IndexerState.IDLE_CLOSED;
-                if (this.opMode.gamepad2.a) {
-                    open();
-                } else {
-                    close();
-                }
+            } else if (this.opMode.gamepad2.b) {
+                // Gamepad2 B = Speed-gated pulse shooting
+                updateTeleOpGatedIndexer(true);
             } else {
-                updateTeleOpGatedIndexer(this.opMode.gamepad2.a);
+                updateTeleOpGatedIndexer(false);
             }
         }
         this.shooterServo.setPosition(shooterServoPos);

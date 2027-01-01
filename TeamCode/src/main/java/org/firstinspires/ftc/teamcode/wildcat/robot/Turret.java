@@ -92,7 +92,7 @@ public class Turret {
     // Vision correction of the odometry aim (kept after tags drop out, so no jump between vision/odometry)
     public static double VISION_OFFSET_FILTER = 0.3;   // low-pass alpha per loop (0..1)
     public static double MAX_VISION_OFFSET_DEG = 15.0; // bigger disagreement = odometry is badly off, aim by vision directly
-    public static double AIM_TRIM_OFFSET_DEG = 2.5;     // Optional manual trim offset (degrees) for fine tuning shot alignment
+    public static double AIM_TRIM_OFFSET_DEG = 1.25;     // Optional manual trim offset (degrees) for fine tuning shot alignment
 
     // Distance Calculation parameters (inches & degrees)
     public static double CAMERA_HEIGHT_INCHES = 13.7795;

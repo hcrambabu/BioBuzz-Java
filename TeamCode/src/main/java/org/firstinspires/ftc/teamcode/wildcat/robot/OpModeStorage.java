@@ -23,12 +23,21 @@ public class OpModeStorage {
         FIELD_CENTER
     }
 
+    /**
+     * Toggle for pre-match INIT: Controls whether adaptive Hive trip checking & alternative fallback flows are active.
+     */
+    public enum AdaptiveStrategyMode {
+        ENABLE_ALL,  // Hive Trip Check = ON, Alternative Fallback = ON
+        DISABLE_ALL, // Hive Trip Check = OFF, Alternative Fallback = OFF
+    }
+
     // Default pose using radians for 90 degrees (Math.toRadians(90) = PI/2)
     public static Pose autonomousEndPose = new Pose(0, 0, Math.toRadians(90));
     // Autonomous OpModes set this true when they save autonomousEndPose; TeleOp clears it on stop
     public static boolean hasAutonomousEndPose = false;
     public static Alliance alliance = Alliance.RED;
     public static StartPosition startPosition = StartPosition.RED_AUDIENCE;
+    public static AdaptiveStrategyMode adaptiveStrategyMode = AdaptiveStrategyMode.ENABLE_ALL;
 
     public static Pose getStartPose(StartPosition position) {
         Pose redAudience = new Pose(60.0, 8.0, Math.toRadians(90.0));
